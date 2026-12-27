@@ -3789,6 +3789,7 @@ window.SGIntro = (function () {
     app.targetYaw += idx < 0 ? -0.45 : 0.45;
     clampOrbit();
     updateRadarUI();
+    if (app.foundHalos) app.foundHalos.forEach((h) => h.lookAt(app.camera.position));
   }
 
   function updateRadarUI() {
@@ -3830,7 +3831,7 @@ window.SGIntro = (function () {
         new THREE.MeshBasicMaterial({ color: color, side: THREE.BackSide, transparent: true, opacity: 0.95, depthTest: true })
       );
       ol.userData.isOutline = true;
-      ol.scale.setScalar(1.12);
+      ol.scale.setScalar(1.22);
       ol.raycast = function () {};
       o.add(ol);
       made.push(ol);
@@ -3880,6 +3881,22 @@ window.SGIntro = (function () {
     if (bVisible) outlineObject(diff.objB, color);
     else if (diff.objA) outlineGhostCopy(app.room.sceneB, diff.objA, color);
     else ghostOutline(app.room.sceneB, diff.centerB, diff.radius, color);
+
+    function halo(scene, center, radius) {
+      const ring = new THREE.Mesh(
+        new THREE.TorusGeometry(Math.max(0.28, radius * 0.95), 0.035, 6, 28),
+        new THREE.MeshBasicMaterial({ color: 0x7dffc4, transparent: true, opacity: 0.95, depthTest: false })
+      );
+      ring.position.copy(center);
+      ring.userData.isOutline = true;
+      ring.raycast = function () {};
+      ring.lookAt(app.camera.position);
+      scene.add(ring);
+      app.foundHalos = app.foundHalos || [];
+      app.foundHalos.push(ring);
+    }
+    halo(app.room.sceneA, diff.centerA, diff.radius);
+    halo(app.room.sceneB, diff.centerB, diff.radius);
 
     [ [app.room.sceneA, diff.centerA], [app.room.sceneB, diff.centerB] ].forEach(([scene, pos]) => {
       for (let i = 0; i < 8; i++) {
