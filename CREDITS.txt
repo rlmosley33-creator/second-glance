@@ -1,0 +1,6 @@
+Second Glance — Third-Party Credits
+===================================
+- Three.js (v0.170.0) — MIT License — https://threejs.org/
+  Copyright © 2010-2024 three.js authors
+
+All game code, painted panoramas, fantasy creature sprites, character portraits, UI art, and WebAudio synthesized sound effects are original creations for Second Glance.
