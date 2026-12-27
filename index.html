@@ -2166,6 +2166,694 @@ window.SGPanoEngine = (function () {
 })();
 
 ;
+// Second Glance — Virgo Level 1 3D diorama (Intended vs Divergent), original procedural geometry.
+window.SGDiorama = (function () {
+  const diffs = [];
+
+  function mat(color, opts) {
+    opts = opts || {};
+    return new THREE.MeshStandardMaterial({
+      color,
+      roughness: opts.roughness == null ? 0.72 : opts.roughness,
+      metalness: opts.metalness || 0,
+      emissive: opts.emissive || 0x000000,
+      emissiveIntensity: opts.emissiveIntensity == null ? 1 : opts.emissiveIntensity,
+      flatShading: opts.flat !== false,
+      transparent: !!opts.transparent,
+      opacity: opts.opacity == null ? 1 : opts.opacity
+    });
+  }
+
+  function mesh(geo, material, x, y, z) {
+    const m = new THREE.Mesh(geo, material);
+    m.position.set(x || 0, y || 0, z || 0);
+    return m;
+  }
+
+  function tag(obj, id) {
+    obj.traverse((o) => { o.userData.diffId = id; });
+  }
+
+  // ---------- shared geometry ----------
+  const G = {};
+  function geos() {
+    if (G.ready) return;
+    G.ready = true;
+    G.sph = new THREE.SphereGeometry(1, 12, 9);
+    G.sphLo = new THREE.SphereGeometry(1, 8, 6);
+    G.ico = new THREE.IcosahedronGeometry(1, 0);
+    G.ico1 = new THREE.IcosahedronGeometry(1, 1);
+    G.cyl = new THREE.CylinderGeometry(1, 1, 1, 8);
+    G.island = new THREE.CylinderGeometry(1, 1, 1, 48);
+    G.under = new THREE.CylinderGeometry(1, 0.15, 1, 36);
+    G.cone = new THREE.ConeGeometry(1, 1, 7);
+    G.crystal = new THREE.OctahedronGeometry(1, 0);
+    G.box = new THREE.BoxGeometry(1, 1, 1);
+    G.torus = new THREE.TorusGeometry(1, 0.08, 6, 28);
+  }
+
+  const M = {};
+  function mats() {
+    if (M.ready) return;
+    M.ready = true;
+    M.grass = mat(0x3f8f62);
+    M.grassDark = mat(0x2d6b4a);
+    M.rock = mat(0x5b5478);
+    M.rockDark = mat(0x3d3858);
+    M.cliff = mat(0x4a4468);
+    M.trunk = mat(0x6b4a3a);
+    M.leaf = mat(0x2f7d5a);
+    M.leafLite = mat(0x49a36e);
+    M.leafPurp = mat(0x5b4a8a);
+    M.water = mat(0x2ec4d6, { roughness: 0.25, emissive: 0x146878, emissiveIntensity: 0.55, transparent: true, opacity: 0.92 });
+    M.fall = mat(0xb8f4ff, { emissive: 0x7ee7ff, emissiveIntensity: 0.85, roughness: 0.3, transparent: true, opacity: 0.88 });
+    M.crystal = mat(0x8ef0ff, { emissive: 0x3ad0ff, emissiveIntensity: 0.9, roughness: 0.25 });
+    M.crystalPink = mat(0xff9ad8, { emissive: 0xff5fbe, emissiveIntensity: 0.8, roughness: 0.25 });
+    M.crystalGold = mat(0xffe08a, { emissive: 0xffc24a, emissiveIntensity: 0.85, roughness: 0.28 });
+    M.flowerPink = mat(0xff7eb6, { emissive: 0xff4f9a, emissiveIntensity: 0.45 });
+    M.flowerBlue = mat(0x7aa7ff, { emissive: 0x4d78ff, emissiveIntensity: 0.4 });
+    M.flowerGold = mat(0xffd36a, { emissive: 0xffb020, emissiveIntensity: 0.5 });
+    M.flowerViolet = mat(0xc084fc, { emissive: 0x9b4dff, emissiveIntensity: 0.45 });
+    M.stem = mat(0x2f6b45);
+    M.stag = mat(0xf0d2a4, { emissive: 0x6a4a28, emissiveIntensity: 0.15 });
+    M.stagDark = mat(0xb08962);
+    M.fox = mat(0xff9a4a, { emissive: 0xff6a1a, emissiveIntensity: 0.18 });
+    M.foxCream = mat(0xffe2c4);
+    M.bird = mat(0x6ee7f0, { emissive: 0x2bb8c8, emissiveIntensity: 0.35 });
+    M.birdAlt = mat(0xffd166, { emissive: 0xffa000, emissiveIntensity: 0.4 });
+    M.mothWing = mat(0x8b7cff, { emissive: 0x6a4dff, emissiveIntensity: 0.55, transparent: true, opacity: 0.92 });
+    M.mothBody = mat(0x3a2a6a);
+    M.lantern = mat(0xffc857, { emissive: 0xffa51e, emissiveIntensity: 1.1 });
+    M.mushroom = mat(0x7ef0d2, { emissive: 0x2ad4b0, emissiveIntensity: 0.55 });
+    M.mushroomStem = mat(0xe7f6ef);
+    M.lily = mat(0xff8ad4, { emissive: 0xff4fb0, emissiveIntensity: 0.4 });
+    M.pad = mat(0x2f9a62);
+    M.star = new THREE.MeshBasicMaterial({ color: 0xfff6d2 });
+  }
+
+  function tree(x, z, scale, leafMat) {
+    const g = new THREE.Group();
+    const trunk = mesh(G.cyl, M.trunk, 0, 0.7 * scale, 0);
+    trunk.scale.set(0.16 * scale, 1.4 * scale, 0.16 * scale);
+    const c1 = mesh(G.ico1, leafMat || M.leaf, 0, 1.7 * scale, 0);
+    c1.scale.setScalar(0.85 * scale);
+    const c2 = mesh(G.ico, leafMat || M.leafLite, 0.35 * scale, 1.45 * scale, 0.15 * scale);
+    c2.scale.setScalar(0.5 * scale);
+    const c3 = mesh(G.ico, M.leafPurp, -0.3 * scale, 1.55 * scale, -0.1 * scale);
+    c3.scale.setScalar(0.42 * scale);
+    g.add(trunk, c1, c2, c3);
+    g.position.set(x, 0.35, z);
+    return g;
+  }
+
+  function crystalCluster(x, z, s, material) {
+    const g = new THREE.Group();
+    const a = mesh(G.crystal, material || M.crystal, 0, 0.45 * s, 0);
+    a.scale.set(0.22 * s, 0.55 * s, 0.22 * s);
+    const b = mesh(G.crystal, material || M.crystal, 0.22 * s, 0.28 * s, 0.05 * s);
+    b.scale.set(0.14 * s, 0.34 * s, 0.14 * s);
+    b.rotation.z = -0.4;
+    const c = mesh(G.crystal, material || M.crystal, -0.18 * s, 0.24 * s, 0.08 * s);
+    c.scale.set(0.12 * s, 0.3 * s, 0.12 * s);
+    c.rotation.z = 0.45;
+    g.add(a, b, c);
+    g.position.set(x, 0.35, z);
+    return g;
+  }
+
+  function flower(x, z, material, s) {
+    const g = new THREE.Group();
+    const stem = mesh(G.cyl, M.stem, 0, 0.18 * s, 0);
+    stem.scale.set(0.03 * s, 0.36 * s, 0.03 * s);
+    const head = mesh(G.ico, material, 0, 0.4 * s, 0);
+    head.scale.set(0.16 * s, 0.1 * s, 0.16 * s);
+    g.add(stem, head);
+    g.position.set(x, 0.35, z);
+    return g;
+  }
+
+  function mushroom(x, z, s) {
+    const g = new THREE.Group();
+    const stem = mesh(G.cyl, M.mushroomStem, 0, 0.16 * s, 0);
+    stem.scale.set(0.07 * s, 0.32 * s, 0.07 * s);
+    const cap = mesh(G.sph, M.mushroom, 0, 0.36 * s, 0);
+    cap.scale.set(0.26 * s, 0.14 * s, 0.26 * s);
+    g.add(stem, cap);
+    g.position.set(x, 0.35, z);
+    return g;
+  }
+
+  function stag() {
+    const g = new THREE.Group();
+    const body = mesh(G.sph, M.stag, 0, 0.78, 0);
+    body.scale.set(0.34, 0.30, 0.62);
+    const chest = mesh(G.sph, M.stag, 0, 0.86, 0.38);
+    chest.scale.set(0.28, 0.30, 0.28);
+    const neck = mesh(G.cyl, M.stag, 0, 1.18, 0.48);
+    neck.scale.set(0.11, 0.62, 0.11);
+    neck.rotation.x = 0.35;
+    const head = mesh(G.sph, M.stag, 0, 1.52, 0.66);
+    head.scale.set(0.16, 0.15, 0.24);
+    const snout = mesh(G.sph, M.stagDark, 0, 1.46, 0.88);
+    snout.scale.set(0.08, 0.07, 0.13);
+    g.add(body, chest, neck, head, snout);
+    [[-0.16, 0.32], [0.16, 0.32], [-0.16, -0.30], [0.16, -0.30]].forEach(([lx, lz]) => {
+      const leg = mesh(G.cyl, M.stagDark, lx, 0.30, lz);
+      leg.scale.set(0.055, 0.60, 0.055);
+      g.add(leg);
+    });
+    [-1, 1].forEach((side) => {
+      const ear = mesh(G.cone, M.stagDark, side * 0.14, 1.62, 0.58);
+      ear.scale.set(0.05, 0.14, 0.04);
+      ear.rotation.z = side * -0.7;
+      g.add(ear);
+      const main = mesh(G.cyl, M.crystal, side * 0.10, 1.92, 0.52);
+      main.scale.set(0.035, 0.62, 0.035);
+      main.rotation.z = side * -0.28;
+      const tine = mesh(G.crystal, M.crystal, side * 0.28, 2.02, 0.50);
+      tine.scale.set(0.045, 0.20, 0.045);
+      tine.rotation.z = side * -0.9;
+      const tine2 = mesh(G.crystal, M.crystal, side * 0.18, 2.22, 0.46);
+      tine2.scale.set(0.04, 0.16, 0.04);
+      g.add(main, tine, tine2);
+    });
+    const tail = mesh(G.sph, M.stagDark, 0, 0.86, -0.62);
+    tail.scale.set(0.07, 0.08, 0.1);
+    g.add(tail);
+    return g;
+  }
+
+  function fox() {
+    const g = new THREE.Group();
+    const body = mesh(G.sph, M.fox, 0, 0.38, 0);
+    body.scale.set(0.26, 0.2, 0.46);
+    const head = mesh(G.sph, M.fox, 0, 0.52, 0.4);
+    head.scale.set(0.18, 0.16, 0.2);
+    const chest = mesh(G.sph, M.foxCream, 0, 0.34, 0.28);
+    chest.scale.set(0.14, 0.12, 0.16);
+    const tail = mesh(G.sph, M.fox, 0, 0.42, -0.48);
+    tail.scale.set(0.12, 0.12, 0.32);
+    const tip = mesh(G.sph, M.foxCream, 0, 0.46, -0.72);
+    tip.scale.set(0.08, 0.08, 0.1);
+    g.add(body, head, chest, tail, tip);
+    [-1, 1].forEach((s) => {
+      const ear = mesh(G.cone, M.fox, s * 0.1, 0.7, 0.38);
+      ear.scale.set(0.06, 0.16, 0.05);
+      g.add(ear);
+      const legF = mesh(G.cyl, M.stagDark, s * 0.1, 0.16, 0.18);
+      legF.scale.set(0.04, 0.32, 0.04);
+      const legB = mesh(G.cyl, M.stagDark, s * 0.1, 0.16, -0.18);
+      legB.scale.set(0.04, 0.32, 0.04);
+      g.add(legF, legB);
+    });
+    return g;
+  }
+
+  function bird(material) {
+    const g = new THREE.Group();
+    const body = mesh(G.sph, material, 0, 0, 0);
+    body.scale.set(0.12, 0.1, 0.2);
+    const head = mesh(G.sph, material, 0, 0.1, 0.16);
+    head.scale.set(0.08, 0.08, 0.08);
+    const beak = mesh(G.cone, M.crystalGold, 0, 0.09, 0.26);
+    beak.scale.set(0.03, 0.08, 0.03);
+    beak.rotation.x = Math.PI / 2;
+    const wingL = mesh(G.sph, material, -0.14, 0.02, 0);
+    wingL.scale.set(0.16, 0.03, 0.1);
+    const wingR = mesh(G.sph, material, 0.14, 0.02, 0);
+    wingR.scale.set(0.16, 0.03, 0.1);
+    const tail = mesh(G.cone, material, 0, 0.02, -0.22);
+    tail.scale.set(0.06, 0.16, 0.03);
+    tail.rotation.x = -Math.PI / 2;
+    g.add(body, head, beak, wingL, wingR, tail);
+    return g;
+  }
+
+  function moth() {
+    const g = new THREE.Group();
+    const body = mesh(G.sph, M.mothBody, 0, 0, 0);
+    body.scale.set(0.05, 0.05, 0.16);
+    const wingL = mesh(G.sph, M.mothWing, -0.16, 0.02, 0.02);
+    wingL.scale.set(0.2, 0.02, 0.14);
+    wingL.rotation.z = 0.3;
+    const wingR = mesh(G.sph, M.mothWing, 0.16, 0.02, 0.02);
+    wingR.scale.set(0.2, 0.02, 0.14);
+    wingR.rotation.z = -0.3;
+    g.add(body, wingL, wingR);
+    return g;
+  }
+
+  function lantern() {
+    const g = new THREE.Group();
+    const body = mesh(G.sph, M.lantern, 0, 0, 0);
+    body.scale.set(0.16, 0.22, 0.16);
+    const cap = mesh(G.cyl, M.crystalGold, 0, 0.24, 0);
+    cap.scale.set(0.08, 0.05, 0.08);
+    g.add(body, cap);
+    return g;
+  }
+
+  function lily() {
+    const g = new THREE.Group();
+    const pad = mesh(G.cyl, M.pad, 0, 0, 0);
+    pad.scale.set(0.28, 0.03, 0.28);
+    const bloom = mesh(G.ico, M.lily, 0, 0.08, 0);
+    bloom.scale.set(0.12, 0.08, 0.12);
+    g.add(pad, bloom);
+    return g;
+  }
+
+  function buildIsland() {
+    const root = new THREE.Group();
+    const top = mesh(G.island, M.grass, 0, 0.15, 0);
+    top.scale.set(5.4, 0.4, 5.4);
+    const rim = mesh(G.island, M.grassDark, 0, -0.12, 0);
+    rim.scale.set(5.55, 0.22, 5.55);
+    const under = mesh(G.under, M.rock, 0, -2.2, 0);
+    under.scale.set(5.3, 4.0, 5.3);
+    const under2 = mesh(G.ico, M.rockDark, 0.4, -3.6, -0.3);
+    under2.scale.set(1.6, 1.3, 1.5);
+    root.add(top, rim, under, under2);
+
+    // pool
+    const pool = mesh(G.cyl, M.water, 0.3, 0.37, 1.5);
+    pool.scale.set(1.7, 0.05, 1.25);
+    root.add(pool);
+
+    // back cliff + waterfall
+    const cliff = mesh(G.ico1, M.cliff, -0.2, 1.7, -3.7);
+    cliff.scale.set(2.2, 1.8, 1.1);
+    const cliff2 = mesh(G.ico, M.rockDark, 1.3, 1.1, -3.5);
+    cliff2.scale.set(1.1, 1.2, 0.8);
+    const fall = mesh(G.box, M.fall, -0.15, 1.65, -2.15);
+    fall.scale.set(1.15, 2.4, 0.08);
+    const streakMat = mat(0xe8fdff, { emissive: 0xb8f6ff, emissiveIntensity: 1.1, roughness: 0.2 });
+    [-0.32, 0, 0.34].forEach((sx, i) => {
+      const st = mesh(G.box, streakMat, -0.15 + sx, 1.65, -2.08);
+      st.scale.set(0.12, 2.35 - i * 0.08, 0.04);
+      root.add(st);
+    });
+    root.add(cliff, cliff2, fall);
+
+    // trees
+    root.add(tree(-3.3, -1.6, 1.25, M.leaf));
+    root.add(tree(3.4, -1.2, 1.15, M.leafLite));
+    root.add(tree(-2.6, 2.2, 0.95, M.leafPurp));
+    root.add(tree(2.8, 2.4, 1.05, M.leaf));
+    root.add(tree(0.6, -2.0, 0.85, M.leaf)); // smaller back tree
+    root.add(tree(-4.0, 0.6, 0.8, M.leafLite));
+
+    // rocks
+    const r1 = mesh(G.ico, M.rock, -1.6, 0.55, -2.4);
+    r1.scale.set(0.7, 0.5, 0.6);
+    const r2 = mesh(G.ico, M.rockDark, 2.2, 0.5, -2.2);
+    r2.scale.set(0.8, 0.55, 0.55);
+    const r3 = mesh(G.ico, M.rock, 3.6, 0.48, 0.8);
+    r3.scale.set(0.55, 0.38, 0.5);
+    root.add(r1, r2, r3);
+
+    // decorative flora
+    root.add(crystalCluster(-3.6, -0.4, 1.1, M.crystal));
+    root.add(crystalCluster(3.8, -2.4, 0.9, M.crystalPink));
+    root.add(flower(-1.2, 2.8, M.flowerPink, 1.1));
+    root.add(flower(-0.6, 3.1, M.flowerBlue, 0.9));
+    root.add(flower(1.6, 3.0, M.flowerGold, 1.0));
+    root.add(flower(2.2, 2.6, M.flowerViolet, 0.85));
+    root.add(mushroom(-2.0, 1.2, 1.0));
+    root.add(mushroom(-2.3, 1.5, 0.7));
+    root.add(mushroom(1.1, -2.6, 0.9));
+
+    // animals that are not differences
+    const mothA = moth();
+    mothA.position.set(-1.4, 2.3, 0.4);
+    mothA.rotation.y = 0.4;
+    const mothB = moth();
+    mothB.position.set(1.8, 2.6, -0.6);
+    mothB.scale.setScalar(0.8);
+    root.add(mothA, mothB);
+
+    return root;
+  }
+
+  function addSky(scene) {
+    const skyGeo = new THREE.SphereGeometry(48, 24, 16);
+    const skyMat = new THREE.ShaderMaterial({
+      side: THREE.BackSide,
+      depthWrite: false,
+      uniforms: {
+        top: { value: new THREE.Color(0x2a1860) },
+        mid: { value: new THREE.Color(0x6a3a96) },
+        bot: { value: new THREE.Color(0x3a2468) }
+      },
+      vertexShader: "varying vec3 vP; void main(){ vP = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }",
+      fragmentShader: "varying vec3 vP; uniform vec3 top; uniform vec3 mid; uniform vec3 bot; void main(){ float h = normalize(vP).y; vec3 c = mix(bot, mid, smoothstep(-0.15, 0.25, h)); c = mix(c, top, smoothstep(0.2, 0.75, h)); gl_FragColor = vec4(c, 1.0); }"
+    });
+    const sky = new THREE.Mesh(skyGeo, skyMat);
+    scene.add(sky);
+
+    // star field
+    const n = 220;
+    const pos = new Float32Array(n * 3);
+    for (let i = 0; i < n; i++) {
+      const a = (i * 2.399) % (Math.PI * 2);
+      const y = 0.15 + ((i * 37) % 100) / 100 * 0.8;
+      const r = 42;
+      const rr = Math.sqrt(Math.max(0, 1 - y * y));
+      pos[i * 3] = Math.cos(a) * rr * r;
+      pos[i * 3 + 1] = y * r;
+      pos[i * 3 + 2] = Math.sin(a) * rr * r;
+    }
+    const sg = new THREE.BufferGeometry();
+    sg.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+    scene.add(new THREE.Points(sg, new THREE.PointsMaterial({ color: 0xfff4d0, size: 1.1, sizeAttenuation: true })));
+
+    // Virgo-like constellation overhead (original placement, not a copied chart image)
+    const stars = [
+      [-4.2, 8.6, -12], [-2.2, 9.4, -12.4], [-0.2, 8.8, -12.2], [1.8, 9.6, -12.5],
+      [3.6, 8.7, -12.1], [1.2, 7.4, -11.6], [-1.2, 7.1, -11.5], [-3.2, 7.6, -11.7],
+      [5.0, 7.8, -11.8], [2.6, 6.6, -11.2], [-5.2, 7.7, -11.7], [0.3, 10.4, -12.8]
+    ];
+    const starGroup = new THREE.Group();
+    stars.forEach((p, i) => {
+      const s = mesh(G.sphLo, M.star, p[0], p[1], p[2]);
+      s.scale.setScalar(i === 4 ? 0.22 : 0.13); // Spica-like brightest
+      starGroup.add(s);
+    });
+    const linePos = [];
+    const links = [[0,1],[1,2],[2,3],[3,4],[2,5],[5,6],[6,7],[7,0],[4,8],[5,9],[7,10],[3,11]];
+    links.forEach(([a, b]) => {
+      linePos.push(...stars[a], ...stars[b]);
+    });
+    const lg = new THREE.BufferGeometry();
+    lg.setAttribute("position", new THREE.Float32BufferAttribute(linePos, 3));
+    starGroup.add(new THREE.LineSegments(lg, new THREE.LineBasicMaterial({ color: 0xd8c8ff, transparent: true, opacity: 0.75 })));
+    scene.add(starGroup);
+  }
+
+  function lights(scene) {
+    scene.add(new THREE.HemisphereLight(0xc8d8ff, 0x3a2858, 0.95));
+    const sun = new THREE.DirectionalLight(0xffe6c8, 1.15);
+    sun.position.set(6, 10, 8);
+    scene.add(sun);
+    const fill = new THREE.DirectionalLight(0x8ad4ff, 0.35);
+    fill.position.set(-6, 4, -4);
+    scene.add(fill);
+    scene.fog = new THREE.Fog(0x2a1c4e, 28, 60);
+  }
+
+  function proxyAt(parent, pos, radius, id) {
+    const p = new THREE.Mesh(
+      new THREE.SphereGeometry(radius, 10, 8),
+      new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false })
+    );
+    p.position.copy(pos);
+    p.userData.diffId = id;
+    p.userData.isProxy = true;
+    parent.add(p);
+    return p;
+  }
+
+  function worldCenter(obj) {
+    const box = new THREE.Box3().setFromObject(obj);
+    const c = new THREE.Vector3();
+    box.getCenter(c);
+    return c;
+  }
+
+  function buildDioramaRoom() {
+    geos();
+    mats();
+    diffs.length = 0;
+
+    const intended = new THREE.Group();
+    intended.add(buildIsland());
+
+    // Difference objects placed on the intended scene
+    const stagObj = stag();
+    stagObj.position.set(-2.0, 0.35, 1.55);
+    stagObj.rotation.y = 0.65;
+    stagObj.scale.setScalar(1.7);
+    intended.add(stagObj);
+
+    const foxObj = fox();
+    foxObj.position.set(2.15, 0.35, 1.85);
+    foxObj.rotation.y = -0.8;
+    foxObj.scale.setScalar(1.7);
+    intended.add(foxObj);
+
+    const birdObj = bird(M.bird);
+    birdObj.position.set(-1.15, 2.7, -0.7);
+    birdObj.scale.setScalar(1.8);
+    intended.add(birdObj);
+
+    const orchid = flower(0.9, 2.7, M.flowerPink, 1.35);
+    intended.add(orchid);
+
+    const crystal = crystalCluster(1.5, 0.6, 1.15, M.crystalGold);
+    intended.add(crystal);
+
+    const mush = mushroom(3.1, 1.7, 1.15);
+    intended.add(mush);
+
+    const lant = lantern();
+    lant.position.set(-3.0, 2.3, 0.2);
+    intended.add(lant);
+
+    const lilyObj = lily();
+    lilyObj.position.set(0.1, 0.42, 1.7);
+    intended.add(lilyObj);
+
+    const rock = mesh(G.ico, M.rock, -3.5, 0.55, 1.8);
+    rock.scale.set(0.55, 0.4, 0.48);
+    intended.add(rock);
+
+    // side / behind objects
+    const backCrystal = crystalCluster(-3.7, -3.15, 1.05, M.crystalPink); // behind left trees, seen from the left orbit
+    intended.add(backCrystal);
+
+    const leftHidden = mushroom(-4.35, -1.9, 1.05); // behind left tree from front
+    intended.add(leftHidden);
+
+    const rightHidden = flower(4.35, -1.5, M.flowerGold, 1.2); // behind right tree
+    intended.add(rightHidden);
+
+    const behindFall = lantern();
+    behindFall.position.set(3.55, 1.35, -3.15);
+    behindFall.scale.setScalar(0.9);
+    intended.add(behindFall);
+
+    const rearBushFlower = flower(4.15, -2.85, M.flowerViolet, 1.2);
+    intended.add(rearBushFlower);
+
+    // tiny zoom-only
+    const tinyGem = mesh(G.crystal, M.crystal, 3.55, 0.72, 0.85);
+    tinyGem.scale.set(0.07, 0.12, 0.07);
+    intended.add(tinyGem);
+
+    const tinyBloom = flower(-0.2, 3.35, M.flowerBlue, 0.38);
+    intended.add(tinyBloom);
+
+
+    const canopy = intended; // recolor a canopy child later by finding tree
+    const sideBird = bird(M.birdAlt);
+    sideBird.position.set(3.35, 2.25, -0.6);
+    sideBird.scale.setScalar(1.7);
+    intended.add(sideBird);
+
+    const poseFox = null;
+
+    const divergent = intended.clone(true);
+
+    // helpers to find cloned objects by matching position roughly — better keep references via clone mapping
+    // clone copies userData, so tag before clone.
+    const records = [];
+    function reg(id, name, kind, objA, objB, extra) {
+      records.push(Object.assign({ id, name, kind, objA, objB }, extra || {}));
+    }
+
+    // Map original objects to clones by traversal order
+    const srcList = [];
+    const dstList = [];
+    intended.traverse((o) => srcList.push(o));
+    divergent.traverse((o) => dstList.push(o));
+    const map = new Map();
+    for (let i = 0; i < srcList.length; i++) map.set(srcList[i], dstList[i]);
+
+    function B(obj) { return map.get(obj); }
+
+    // 1 stag removed
+    B(stagObj).visible = false;
+    reg(0, "Crystal-Antlered Stag", "remove", stagObj, B(stagObj), { anchorA: stagObj, anchorB: stagObj });
+
+    // 2 fox recolor
+    B(foxObj).traverse((o) => {
+      if (o.isMesh && o.material === M.fox) {
+        o.material = mat(0x7ad0ff, { emissive: 0x2a88cc, emissiveIntensity: 0.35 });
+      }
+    });
+    reg(1, "Spirit Fox Recolored", "recolor", foxObj, B(foxObj));
+
+    // 3 moth added in divergent
+    const addedMoth = moth();
+    addedMoth.position.set(0.4, 2.15, 1.8);
+    addedMoth.scale.setScalar(1.15);
+    divergent.add(addedMoth);
+    reg(2, "Cosmic Moth Appears", "add", null, addedMoth);
+
+    // 4 bird swapped
+    const birdB = B(birdObj);
+    birdB.visible = false;
+    const swapBird = bird(M.birdAlt);
+    swapBird.position.copy(birdObj.position);
+    swapBird.rotation.y = Math.PI;
+    divergent.add(swapBird);
+    reg(3, "Luminous Bird Swapped", "swap", birdObj, swapBird);
+
+    // 5 orchid recolor
+    B(orchid).traverse((o) => {
+      if (o.isMesh && o.material === M.flowerPink) o.material = M.flowerBlue;
+    });
+    reg(4, "Orchid Blossom Recolored", "recolor", orchid, B(orchid));
+
+    // 6 crystal scaled
+    B(crystal).scale.setScalar(1.7);
+    reg(5, "Golden Crystal Enlarged", "scale", crystal, B(crystal));
+
+    // 7 mushroom rotated
+    B(mush).rotation.y = 1.3;
+    B(mush).rotation.z = 0.55;
+    reg(6, "Mushroom Tilted", "rotate", mush, B(mush));
+
+    // 8 lantern moved
+    B(lant).position.x += 0.85;
+    B(lant).position.y -= 0.35;
+    reg(7, "Lantern Moved", "move", lant, B(lant));
+
+    // 9 lily removed
+    B(lilyObj).visible = false;
+    reg(8, "Pond Lily Missing", "remove", lilyObj, B(lilyObj));
+
+    // 10 rock rotated
+    B(rock).rotation.y = 1.1;
+    B(rock).scale.set(0.7, 0.32, 0.4);
+    reg(9, "Mossy Rock Turned", "rotate", rock, B(rock));
+
+    // 11 back crystal removed (behind)
+    B(backCrystal).visible = false;
+    reg(10, "Hidden Rear Crystal", "remove", backCrystal, B(backCrystal));
+
+    // 12 left hidden mushroom recolor
+    B(leftHidden).traverse((o) => {
+      if (o.isMesh && o.material === M.mushroom) o.material = M.crystalPink;
+    });
+    reg(11, "Side Mushroom Recolored", "recolor", leftHidden, B(leftHidden));
+
+    // 13 right hidden flower removed
+    B(rightHidden).visible = false;
+    reg(12, "Side Flower Missing", "remove", rightHidden, B(rightHidden));
+
+    // 14 lantern behind waterfall moved
+    B(behindFall).position.y += 0.55;
+    reg(13, "Lantern Behind Falls", "move", behindFall, B(behindFall));
+
+    // 15 rear flower scaled
+    B(rearBushFlower).scale.setScalar(1.8);
+    reg(14, "Rear Flower Enlarged", "scale", rearBushFlower, B(rearBushFlower));
+
+    // 16 tiny gem removed
+    B(tinyGem).visible = false;
+    reg(15, "Tiny Crystal on Rock", "remove", tinyGem, B(tinyGem), { tiny: true });
+
+    // 17 tiny bloom recolor
+    B(tinyBloom).traverse((o) => {
+      if (o.isMesh && o.material === M.flowerBlue) o.material = M.flowerGold;
+    });
+    reg(16, "Tiny Bloom Recolored", "recolor", tinyBloom, B(tinyBloom), { tiny: true });
+
+    // 18 tiny charm added
+    const charm = mesh(G.sphLo, M.crystalPink, -3.55, 1.85, 0.55);
+    charm.scale.setScalar(0.08);
+    divergent.add(charm);
+    reg(17, "Tiny Star Charm", "add", null, charm, { tiny: true });
+
+    // 19 side bird pose: wings raised
+    const sb = B(sideBird);
+    sb.rotation.z = 0.7;
+    sb.position.y += 0.15;
+    reg(18, "Bird Pose Changed", "pose", sideBird, sb);
+
+    // 20 canopy recolor on central tree — find a leaf mesh near center back
+    let canopyMesh = null;
+    intended.traverse((o) => {
+      if (!canopyMesh && o.isMesh && o.material === M.leaf && o.parent && Math.abs(o.parent.position.x - 0.6) < 0.01 && Math.abs(o.parent.position.z + 2.0) < 0.01) {
+        canopyMesh = o;
+      }
+    });
+    if (canopyMesh) {
+      B(canopyMesh).material = mat(0xd46ad8, { emissive: 0x8a2a9a, emissiveIntensity: 0.35 });
+    }
+    if (canopyMesh && canopyMesh.parent) {
+        tag(canopyMesh.parent, 19);
+        tag(B(canopyMesh).parent, 19);
+      }
+      reg(19, "Canopy Color Shift", "recolor", canopyMesh ? canopyMesh.parent : null, canopyMesh ? B(canopyMesh).parent : null);
+
+    const sceneA = new THREE.Scene();
+    const sceneB = new THREE.Scene();
+    lights(sceneA); lights(sceneB);
+    addSky(sceneA); addSky(sceneB);
+    sceneA.add(intended);
+    sceneB.add(divergent);
+
+    const outDiffs = [];
+    records.forEach((r) => {
+      const anchorA = r.objA || r.objB;
+      const anchorB = r.objB || r.objA;
+      intended.updateMatrixWorld(true);
+      divergent.updateMatrixWorld(true);
+      const cA = anchorA ? worldCenter(anchorA) : new THREE.Vector3();
+      const cB = anchorB ? worldCenter(anchorB) : cA.clone();
+      const size = new THREE.Vector3();
+      if (anchorA) new THREE.Box3().setFromObject(anchorA).getSize(size);
+      else if (anchorB) new THREE.Box3().setFromObject(anchorB).getSize(size);
+      const extent = Math.max(size.x, size.y, size.z);
+      const radius = r.tiny ? 0.22 : Math.min(0.95, Math.max(0.32, extent * 0.48));
+
+      if (r.objA) tag(r.objA, r.id);
+      if (r.objB) tag(r.objB, r.id);
+
+      const proxA = proxyAt(sceneA, cA, radius, r.id);
+      const proxB = proxyAt(sceneB, cB, radius, r.id);
+
+      outDiffs.push({
+        id: r.id,
+        name: r.name,
+        kind: r.kind,
+        tiny: !!r.tiny,
+        objA: r.objA,
+        objB: r.objB,
+        centerA: cA,
+        centerB: cB,
+        radius,
+        proxA,
+        proxB
+      });
+    });
+
+    return {
+      sceneA,
+      sceneB,
+      diffs: outDiffs,
+      intended,
+      divergent,
+      dispose() {}
+    };
+  }
+
+  return { buildDioramaRoom };
+})();
+
+;
 // World 1: Celestial Rainforest — 16 Candidate Differences (Modular World File)
 window.SGPanoEngine.registerWorld("forest", {
   meta: {
@@ -2787,8 +3475,13 @@ window.SGIntro = (function () {
     targetYaw: 0,
     pitch: 0,         // radians, clamped [-0.42, 0.42]
     targetPitch: 0,
-    fov: 62,
-    targetFov: 62,
+    fov: 46,
+    targetFov: 46,
+    dist: 14.2,
+    targetDist: 14.2,
+    startedAt: 0,
+    hintReadyAt: 0,
+    hintCooldownUntil: 0,
 
     // Active 3D hint beacon
     hintTargetId: null,
@@ -2852,7 +3545,7 @@ window.SGIntro = (function () {
               <h1 class="game-title" style="font-size:24px;margin:2px 0">SECOND GLANCE</h1>
               <div style="font-size:14px;font-weight:700;color:#fff">Celestial Rainforest</div>
               <div style="font-size:11px;color:var(--muted);margin-top:2px">
-                3-Station Rail Camera · 20 Exact Differences · 7:00 Timer
+                Orbit the diorama · 20 Differences · 7:00 Timer
               </div>
               <div id="bestRecordLine" style="font-size:11px;color:var(--gold);margin-top:4px;font-weight:700"></div>
             </div>
@@ -2882,8 +3575,8 @@ window.SGIntro = (function () {
       <div class="viewport-wrap" id="viewportWrap">
         <canvas id="glCanvas"></canvas>
         <div id="splitDivider" class="split-divider horiz"></div>
-        <div id="tagA" class="view-tag" style="top:116px;left:12px">A · TAP DIFFERENCES</div>
-        <div id="tagB" class="view-tag" style="top:calc(50% + 8px);left:12px;border-color:var(--teal);color:var(--teal)">B · TAP DIFFERENCES</div>
+        <div id="tagA" class="view-tag" style="top:116px;left:12px">A · INTENDED SCENE</div>
+        <div id="tagB" class="view-tag" style="top:calc(50% + 8px);left:12px;border-color:var(--teal);color:var(--teal)">B · DIVERGENT SCENE</div>
 
         <!-- TOP HUD -->
         <div class="game-top-hud">
@@ -2923,10 +3616,8 @@ window.SGIntro = (function () {
           <!-- 3-STATION SECTOR RADAR -->
           <div class="game-top-row" style="justify-content:center">
             <div class="hud-box" id="radarBar" style="gap:5px;padding:4px 8px">
-              <span style="font-size:10px;color:var(--muted);font-weight:800">PATH RADAR:</span>
-              <button class="tab-btn active" data-st="0" id="radSt0">S1 · 7</button>
-              <button class="tab-btn" data-st="1" id="radSt1">S2 · 7</button>
-              <button class="tab-btn" data-st="2" id="radSt2">S3 · 6</button>
+              <span style="font-size:10px;color:var(--muted);font-weight:800">ORBIT</span>
+              <span id="orbitReadout" style="font-size:11px;color:var(--gold);font-weight:800">Front</span>
             </div>
           </div>
         </div>
@@ -2948,13 +3639,13 @@ window.SGIntro = (function () {
         <!-- BOTTOM CONTROLS -->
         <div class="game-bottom-hud">
           <div class="controls-row">
-            <button class="ctrl-btn" id="btnPrevSt">◀ Path</button>
+            <button class="ctrl-btn" id="btnPrevSt">◀ Rotate</button>
             <button class="ctrl-btn active" id="btnViewMode">Split A/B</button>
             <button class="ctrl-btn hidden" id="btnSwapAB">View: B</button>
             <button class="ctrl-btn peek hidden" id="btnPeekA">Hold Peek A</button>
             <button class="ctrl-btn" id="btnZoomOut">−</button>
             <button class="ctrl-btn" id="btnZoomIn">+</button>
-            <button class="ctrl-btn" id="btnNextSt">Path ▶</button>
+            <button class="ctrl-btn" id="btnNextSt">Rotate ▶</button>
           </div>
         </div>
       </div>
@@ -3080,35 +3771,31 @@ window.SGIntro = (function () {
     }
   }
 
-  // ===== STATION RAIL CAMERA =====
+  // ===== TURNTABLE ORBIT CAMERA =====
+  const YAW_LIMIT = 1.35; // about ±77 degrees
+  const PITCH_MIN = 0.18;
+  const PITCH_MAX = 0.72;
+  const DIST_MIN = 8.5;
+  const DIST_MAX = 20;
+
+  function clampOrbit() {
+    app.targetYaw = Math.max(-YAW_LIMIT, Math.min(YAW_LIMIT, app.targetYaw));
+    app.targetPitch = Math.max(PITCH_MIN, Math.min(PITCH_MAX, app.targetPitch));
+    app.targetDist = Math.max(DIST_MIN, Math.min(DIST_MAX, app.targetDist));
+  }
+
   function goToStation(idx) {
-    const stIdx = ((idx % app.stations.length) + app.stations.length) % app.stations.length;
-    app.stationIdx = stIdx;
-    app.targetStationIdx = stIdx;
-    const st = app.stations[stIdx];
-    // Smoothly rotate shortest angle to station center yaw
-    const desired = uToYaw(st.uCenter);
-    const delta = normalizeAngle(desired - app.targetYaw);
-    app.targetYaw += delta;
-    app.targetPitch = 0;
+    // Repurposed rotate buttons: step the orbit left or right.
+    app.targetYaw += idx < 0 ? -0.45 : 0.45;
+    clampOrbit();
     updateRadarUI();
   }
 
   function updateRadarUI() {
-    if (!app.room) return;
-    for (let s = 0; s < 3; s++) {
-      const btn = document.getElementById("radSt" + s);
-      if (!btn) continue;
-      const rem = app.room.diffs.filter((d) => Math.min(2, Math.floor(d.uB * 3)) === s && !app.foundIds.has(d.id)).length;
-      btn.classList.toggle("active", app.stationIdx === s);
-      if (rem === 0) {
-        btn.textContent = "S" + (s + 1) + " ✓";
-        btn.style.borderColor = "#34d399";
-      } else {
-        btn.textContent = "S" + (s + 1) + " · " + rem;
-        btn.style.borderColor = app.stationIdx === s ? "var(--gold)" : "rgba(94,234,212,0.45)";
-      }
-    }
+    const elr = document.getElementById("orbitReadout");
+    if (!elr) return;
+    const deg = Math.round(app.yaw * 180 / Math.PI);
+    elr.textContent = Math.abs(deg) < 8 ? "Front" : (deg < 0 ? ("Left " + Math.abs(deg) + "°") : ("Right " + deg + "°"));
   }
 
   function updateProgressUI(popYou, popOpp) {
@@ -3132,30 +3819,80 @@ window.SGIntro = (function () {
     updateRadarUI();
   }
 
-  // ===== FOUND MARKER + SPARKLES (BOTH A & B) =====
-  function spawnFoundMarker(diff) {
-    function addTo(scene, pos) {
-      const sp = new THREE.Sprite(new THREE.SpriteMaterial({
-        map: app.markerTex, transparent: true, depthTest: false
-      }));
-      sp.position.copy(pos);
-      sp.scale.set(1.35, 1.35, 1);
-      scene.add(sp);
+  // ===== FOUND OUTLINE GLOW (BOTH VIEWS, ATTACHED TO THE OBJECT) =====
+  function outlineObject(obj, color) {
+    if (!obj) return [];
+    const made = [];
+    obj.traverse((o) => {
+      if (!o.isMesh || o.userData.isOutline || o.userData.isProxy) return;
+      const ol = new THREE.Mesh(
+        o.geometry,
+        new THREE.MeshBasicMaterial({ color: color, side: THREE.BackSide, transparent: true, opacity: 0.95, depthTest: true })
+      );
+      ol.userData.isOutline = true;
+      ol.scale.setScalar(1.12);
+      ol.raycast = function () {};
+      o.add(ol);
+      made.push(ol);
+    });
+    return made;
+  }
 
-      // Burst sparkles
-      for (let i = 0; i < 10; i++) {
+  function ghostOutline(scene, center, radius, color) {
+    const g = new THREE.Mesh(
+      new THREE.SphereGeometry(Math.max(0.22, radius * 0.85), 14, 10),
+      new THREE.MeshBasicMaterial({ color: color, wireframe: true, transparent: true, opacity: 0.95 })
+    );
+    g.position.copy(center);
+    g.userData.isOutline = true;
+    g.raycast = function () {};
+    scene.add(g);
+    return g;
+  }
+
+  function outlineGhostCopy(scene, source, color) {
+    const copy = source.clone(true);
+    copy.visible = true;
+    copy.traverse((o) => {
+      o.visible = true;
+      if (!o.isMesh) return;
+      o.material = new THREE.MeshBasicMaterial({ color: color, side: THREE.BackSide, transparent: true, opacity: 0.95 });
+      o.scale.multiplyScalar(1.12);
+      o.userData.isOutline = true;
+      o.raycast = function () {};
+    });
+    // Place the copy in world space matching the source object.
+    source.updateMatrixWorld(true);
+    copy.position.setFromMatrixPosition(source.matrixWorld);
+    copy.quaternion.setFromRotationMatrix(source.matrixWorld);
+    copy.scale.setFromMatrixScale(source.matrixWorld);
+    scene.add(copy);
+    return copy;
+  }
+
+  function spawnFoundMarker(diff) {
+    const color = 0x4ee8a8;
+    const aVisible = diff.objA && diff.objA.visible !== false;
+    const bVisible = diff.objB && diff.objB.visible !== false;
+    if (aVisible) outlineObject(diff.objA, color);
+    else if (diff.objB) outlineGhostCopy(app.room.sceneA, diff.objB, color);
+    else ghostOutline(app.room.sceneA, diff.centerA, diff.radius, color);
+    if (bVisible) outlineObject(diff.objB, color);
+    else if (diff.objA) outlineGhostCopy(app.room.sceneB, diff.objA, color);
+    else ghostOutline(app.room.sceneB, diff.centerB, diff.radius, color);
+
+    [ [app.room.sceneA, diff.centerA], [app.room.sceneB, diff.centerB] ].forEach(([scene, pos]) => {
+      for (let i = 0; i < 8; i++) {
         const dot = new THREE.Mesh(
-          new THREE.SphereGeometry(0.065, 6, 6),
+          new THREE.SphereGeometry(0.045, 6, 6),
           new THREE.MeshBasicMaterial({ color: i % 2 ? 0xfef08a : 0x5eead4, transparent: true, opacity: 1 })
         );
         dot.position.copy(pos);
-        const vel = new THREE.Vector3((Math.random() - 0.5) * 2.4, (Math.random() - 0.5) * 2.4, (Math.random() - 0.5) * 2.4);
+        const vel = new THREE.Vector3((Math.random() - 0.5) * 1.6, (Math.random() - 0.5) * 1.6, (Math.random() - 0.5) * 1.6);
         scene.add(dot);
         app.sparkles.push({ mesh: dot, scene, vel, life: 0.75 });
       }
-    }
-    addTo(app.room.sceneA, diff.posA);
-    addTo(app.room.sceneB, diff.posB);
+    });
   }
 
   function clearHintBeacon() {
@@ -3167,8 +3904,34 @@ window.SGIntro = (function () {
     el.hintArrow.classList.add("hidden");
   }
 
+  function makeHintWave() {
+    const g = new THREE.Group();
+    const ring = new THREE.Mesh(
+      new THREE.TorusGeometry(0.55, 0.045, 8, 32),
+      new THREE.MeshBasicMaterial({ color: 0xfacc15, transparent: true, opacity: 0.95, depthTest: false })
+    );
+    const ring2 = new THREE.Mesh(
+      new THREE.TorusGeometry(0.9, 0.03, 8, 32),
+      new THREE.MeshBasicMaterial({ color: 0xfff3b0, transparent: true, opacity: 0.7, depthTest: false })
+    );
+    ring.raycast = function () {};
+    ring2.raycast = function () {};
+    g.add(ring, ring2);
+    g.userData.rings = [ring, ring2];
+    return g;
+  }
+
   function triggerHint() {
     if (!app.playing || !app.room) return;
+    const now = performance.now();
+    if (now < app.hintReadyAt) {
+      showToast("Hint unlocks in " + Math.ceil((app.hintReadyAt - now) / 1000) + "s");
+      return;
+    }
+    if (now < app.hintCooldownUntil) {
+      showToast("Hint cooling down · " + Math.ceil((app.hintCooldownUntil - now) / 1000) + "s");
+      return;
+    }
     if (app.hintsLeft <= 0) {
       showToast("No hints left for this run");
       return;
@@ -3177,27 +3940,24 @@ window.SGIntro = (function () {
     if (!unfound.length) return;
     app.hintsLeft--;
     app.hintsUsed++;
+    app.hintCooldownUntil = now + 15000;
     el.btnHint.textContent = "💡 Hint (" + app.hintsLeft + ")";
     SGAudio.hint();
 
     const target = unfound[0];
     clearHintBeacon();
     app.hintTargetId = target.id;
-    app.hintUntil = performance.now() + 9000;
+    app.hintUntil = now + 9000;
 
-    // Glide to the target's station so the player can spot it easily!
-    const st = Math.min(2, Math.floor(target.uB * 3));
-    if (st !== app.stationIdx) goToStation(st);
-
-    const mA = new THREE.Sprite(new THREE.SpriteMaterial({ map: app.hintTex, transparent: true, depthTest: false }));
-    mA.position.copy(target.posA); mA.scale.set(1.6, 1.6, 1);
-    const mB = new THREE.Sprite(new THREE.SpriteMaterial({ map: app.hintTex, transparent: true, depthTest: false }));
-    mB.position.copy(target.posB); mB.scale.set(1.6, 1.6, 1);
+    const mA = makeHintWave();
+    mA.position.copy(target.centerA);
+    const mB = makeHintWave();
+    mB.position.copy(target.centerB);
     app.room.sceneA.add(mA);
     app.room.sceneB.add(mB);
     app.hintMeshA = mA;
     app.hintMeshB = mB;
-    showToast("💡 Hint pulsing in Station " + (st + 1) + "!");
+    showToast("💡 Hint wave on a remaining difference", 1600);
   }
 
   // ===== ANTI-SPAM MISS HANDLING =====
@@ -3286,14 +4046,42 @@ window.SGIntro = (function () {
     app.camera.aspect = vpW / Math.max(1, vpH);
     app.camera.updateProjectionMatrix();
 
+    app.camera.updateMatrixWorld();
     app.raycaster.setFromCamera(new THREE.Vector2(ndcX, ndcY), app.camera);
-    const hitList = tappedA ? (app.room.hitMeshesA || app.room.hitMeshes) : app.room.hitMeshes;
-    const hits = app.raycaster.intersectObjects(hitList, false);
+    const scene = tappedA ? app.room.sceneA : app.room.sceneB;
+    const hits = app.raycaster.intersectObjects(scene.children, true).filter((h) => {
+      const o = h.object;
+      if (!o.visible || o.userData.isOutline) return false;
+      // ignore objects hidden by an invisible parent (removed differences)
+      let p = o.parent;
+      while (p) { if (p.visible === false) return false; p = p.parent; }
+      return true;
+    });
+    // Keep only hits that belong to a difference, but a closer solid object occludes it.
+    const firstSolid = hits.find((h) => !h.object.userData.isProxy);
+    const diffHits = hits.filter((h) => typeof h.object.userData.diffId === "number");
+    const usable = diffHits.filter((h) => !firstSolid || h.distance <= firstSolid.distance + 0.12);
+    // Prefer the difference whose center is closest to the tap ray, so a large proxy cannot steal a neighbor.
+    const ray = app.raycaster.ray;
+    usable.sort((h1, h2) => {
+      const id1 = h1.object.userData.diffId, id2 = h2.object.userData.diffId;
+      const d1 = app.room.diffs[id1], d2 = app.room.diffs[id2];
+      const c1 = tappedA ? d1.centerA : d1.centerB;
+      const c2 = tappedA ? d2.centerA : d2.centerB;
+      const p1 = ray.distanceToPoint(c1);
+      const p2 = ray.distanceToPoint(c2);
+      return p1 - p2;
+    });
 
     if (hits.length > 0) {
       // Prefer an unfound difference when hit spheres overlap, so a found marker cannot block its neighbor
-      const unfoundHit = hits.find((h) => !app.foundIds.has(h.object.userData.diffId));
-      const hitDiffId = (unfoundHit || hits[0]).object.userData.diffId;
+      const unfoundHit = usable.find((h) => !app.foundIds.has(h.object.userData.diffId));
+      const chosen = unfoundHit || usable[0];
+      if (!chosen) {
+        handleMiss(clientX, clientY);
+        return;
+      }
+      const hitDiffId = chosen.object.userData.diffId;
       if (!app.foundIds.has(hitDiffId)) {
         app.foundIds.add(hitDiffId);
         app.playerFindTimes.push(Math.round(app.elapsedSec));
@@ -3466,14 +4254,17 @@ window.SGIntro = (function () {
     app.recentMissTimes = [];
     app.spamLockUntil = 0;
     app.ended = false;
-    app.fov = 62; app.targetFov = 62;
-    app.pitch = 0; app.targetPitch = 0;
+    app.fov = 46; app.targetFov = 46;
+    app.pitch = 0.42; app.targetPitch = 0.42;
+    app.dist = 14.2; app.targetDist = 14.2;
     app.sparkles = [];
 
     if (app.room && app.room.dispose) app.room.dispose();
 
-    const pickedKeys = SGLevels.pickCandidates("forest", VIRGO_L1.seed, VIRGO_L1.diffCount, { maxSubtlety: 4, sneakyCount: 1 });
-    app.room = await SGPanoEngine.buildPanoramaRoom("forest", pickedKeys, VIRGO_L1.variantIdx, VIRGO_L1.subtlety);
+    app.room = SGDiorama.buildDioramaRoom();
+    app.startedAt = performance.now();
+    app.hintReadyAt = app.startedAt + 30000;
+    app.hintCooldownUntil = 0;
 
     el.startScreen.classList.add("hidden");
     el.gameScreen.classList.remove("hidden");
@@ -3486,11 +4277,8 @@ window.SGIntro = (function () {
     el.youFog.classList.add("hidden");
     el.oppFog.classList.add("hidden");
 
-    app.stationIdx = 0;
-    app.targetStationIdx = 0;
-    app.camPos.copy(app.stations[0].railPos);
-    app.yaw = uToYaw(app.stations[0].uCenter);
-    app.targetYaw = app.yaw;
+    app.yaw = 0;
+    app.targetYaw = 0;
 
     resizeRenderer();
     updateProgressUI(false, false);
@@ -3520,20 +4308,20 @@ window.SGIntro = (function () {
     app.lastFrameTime = now;
     const t = now * 0.001;
 
-    const st = app.stations[app.targetStationIdx];
-    app.camPos.lerp(st.railPos, Math.min(1, dt * 6));
     app.yaw += (app.targetYaw - app.yaw) * Math.min(1, dt * 10);
     app.pitch += (app.targetPitch - app.pitch) * Math.min(1, dt * 10);
-    app.fov += (app.targetFov - app.fov) * Math.min(1, dt * 10);
+    app.dist += (app.targetDist - app.dist) * Math.min(1, dt * 10);
 
-    app.camera.position.copy(app.camPos);
-    app.camera.fov = app.fov;
-    const lookX = -Math.sin(app.yaw) * Math.cos(app.pitch);
-    const lookY = Math.sin(app.pitch);
-    const lookZ = Math.cos(app.yaw) * Math.cos(app.pitch);
-    app.camera.lookAt(app.camPos.x + lookX * 5, app.camPos.y + lookY * 5, app.camPos.z + lookZ * 5);
-
-    app.room.anims.forEach((fn) => fn(t));
+    const cp = Math.cos(app.pitch);
+    app.camera.position.set(
+      Math.sin(app.yaw) * app.dist * cp,
+      Math.sin(app.pitch) * app.dist + 0.6,
+      Math.cos(app.yaw) * app.dist * cp
+    );
+    app.camera.fov = 46;
+    app.camera.lookAt(0, 0.7, 0);
+    app.camera.updateMatrixWorld();
+    updateRadarUI();
 
     for (let i = app.sparkles.length - 1; i >= 0; i--) {
       const s = app.sparkles[i];
@@ -3550,21 +4338,18 @@ window.SGIntro = (function () {
       if (now > app.hintUntil) {
         clearHintBeacon();
       } else {
-        const pulse = 1.45 + Math.sin(t * 7) * 0.28;
-        if (app.hintMeshA) app.hintMeshA.scale.set(pulse, pulse, 1);
-        if (app.hintMeshB) app.hintMeshB.scale.set(pulse, pulse, 1);
-        const diff = app.room.diffs[app.hintTargetId];
-        if (diff) {
-          const targetYaw = uToYaw(diff.uB);
-          const ang = normalizeAngle(targetYaw - app.yaw);
-          if (Math.abs(ang) > 0.42) {
-            el.hintArrow.classList.remove("hidden");
-            el.hintArrow.classList.toggle("left", ang < 0);
-            el.hintArrow.classList.toggle("right", ang >= 0);
-            el.hintArrow.textContent = ang < 0 ? "◀ Look Left" : "Look Right ▶";
-          } else {
-            el.hintArrow.classList.add("hidden");
-          }
+        const pulse = 1.0 + (Math.sin(t * 6) * 0.5 + 0.5) * 0.85;
+        if (app.hintMeshA) {
+          app.hintMeshA.scale.setScalar(pulse);
+          app.hintMeshA.lookAt(app.camera.position);
+        }
+        if (app.hintMeshB) {
+          app.hintMeshB.scale.setScalar(pulse);
+          app.hintMeshB.lookAt(app.camera.position);
+        }
+        el.hintArrow.classList.add("hidden");
+        if (false) {
+          const diff = app.room.diffs[app.hintTargetId];
         }
       }
     }
@@ -3621,7 +4406,7 @@ window.SGIntro = (function () {
     } else if (activePointers.size === 2) {
       const pts = Array.from(activePointers.values());
       pinchStartDist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
-      pinchStartFov = app.targetFov;
+      pinchStartFov = app.targetDist;
       movedDist = 999;
     }
   });
@@ -3632,7 +4417,8 @@ window.SGIntro = (function () {
     if (activePointers.size === 2 && pinchStartDist > 10) {
       const pts = Array.from(activePointers.values());
       const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
-      app.targetFov = Math.max(36, Math.min(74, pinchStartFov * (pinchStartDist / Math.max(10, dist))));
+      app.targetDist = pinchStartFov * (pinchStartDist / Math.max(10, dist));
+      clampOrbit();
       return;
     }
     if (activePointers.size === 1 && dragStart) {
@@ -3641,15 +4427,9 @@ window.SGIntro = (function () {
       dragStart.lastX = e.clientX;
       dragStart.lastY = e.clientY;
       movedDist += Math.hypot(dx, dy);
-      app.targetYaw -= dx * 0.0046;
-      app.targetPitch = Math.max(-0.42, Math.min(0.42, app.targetPitch + dy * 0.0038));
-      const normU = (((app.targetYaw / (Math.PI * 2)) % 1) + 1) % 1;
-      const nearestSt = Math.min(2, Math.floor(normU * 3));
-      if (nearestSt !== app.stationIdx) {
-        app.stationIdx = nearestSt;
-        app.targetStationIdx = nearestSt;
-        updateRadarUI();
-      }
+      app.targetYaw -= dx * 0.0062;
+      app.targetPitch += dy * 0.0042;
+      clampOrbit();
     }
   });
 
@@ -3665,7 +4445,8 @@ window.SGIntro = (function () {
   el.canvas.addEventListener("pointercancel", onPointerEnd);
   el.canvas.addEventListener("wheel", (e) => {
     e.preventDefault();
-    app.targetFov = Math.max(36, Math.min(74, app.targetFov + e.deltaY * 0.03));
+    app.targetDist += e.deltaY * 0.012;
+    clampOrbit();
   }, { passive: false });
 
   document.getElementById("btnStartSolo").onclick = () => { SGAudio.tap(); startLevel("solo"); };
@@ -3691,9 +4472,7 @@ window.SGIntro = (function () {
 
   document.getElementById("btnPrevSt").onclick = () => { SGAudio.swap(); goToStation(app.stationIdx - 1); };
   document.getElementById("btnNextSt").onclick = () => { SGAudio.swap(); goToStation(app.stationIdx + 1); };
-  [0, 1, 2].forEach((s) => {
-    document.getElementById("radSt" + s).onclick = () => { SGAudio.swap(); goToStation(s); };
-  });
+
 
   el.btnViewMode.onclick = () => {
     SGAudio.swap();
@@ -3711,34 +4490,35 @@ window.SGIntro = (function () {
   el.btnPeekA.addEventListener("pointercancel", endPeek);
   el.btnPeekA.addEventListener("pointerleave", endPeek);
 
-  document.getElementById("btnZoomIn").onclick = () => { app.targetFov = Math.max(36, app.targetFov - 8); };
-  document.getElementById("btnZoomOut").onclick = () => { app.targetFov = Math.min(74, app.targetFov + 8); };
+  document.getElementById("btnZoomIn").onclick = () => { app.targetDist -= 2.2; clampOrbit(); };
+  document.getElementById("btnZoomOut").onclick = () => { app.targetDist += 2.2; clampOrbit(); };
 
   window.__SG_TEST__ = {
     getState: () => ({
       mode: app.mode, viewMode: app.viewMode, singleSide: app.singleSide,
       playing: app.playing, ended: app.ended, stationIdx: app.stationIdx,
-      yaw: app.yaw, fov: app.fov, timerSec: app.timerSec,
+      yaw: app.yaw, pitch: app.pitch, dist: app.dist, fov: app.fov, timerSec: app.timerSec,
       foundCount: app.foundIds.size, totalDiffs: app.room ? app.room.diffs.length : 0,
       oppFound: app.oppFound, misses: app.misses, hintsLeft: app.hintsLeft,
       spamLocked: performance.now() < app.spamLockUntil, bestStars: save.bestStars
     }),
-    aimAtDiff(diffId) {
+    setOrbit(yaw, pitch, dist) {
+      app.yaw = app.targetYaw = yaw;
+      app.pitch = app.targetPitch = pitch == null ? app.pitch : pitch;
+      app.dist = app.targetDist = dist == null ? app.dist : dist;
+      clampOrbit();
+      app.yaw = app.targetYaw; app.pitch = app.targetPitch; app.dist = app.targetDist;
+    },
+    unlockHint() { app.hintReadyAt = 0; app.hintCooldownUntil = 0; },
+    diffInfo() {
+      return app.room.diffs.map((d) => ({
+        id: d.id, name: d.name, kind: d.kind, tiny: d.tiny,
+        a: d.centerA.toArray(), b: d.centerB.toArray(), radius: d.radius
+      }));
+    },
+    projectDiff(diffId, side) {
       const d = app.room.diffs[diffId];
-      const st = Math.min(2, Math.floor(d.uB * 3));
-      app.stationIdx = st; app.targetStationIdx = st;
-      app.camPos.copy(app.stations[st].railPos);
-      const dir = d.posB.clone().sub(app.camPos).normalize();
-      const yaw = Math.atan2(-dir.x, dir.z);
-      const pitch = Math.asin(Math.max(-0.9, Math.min(0.9, dir.y)));
-      app.yaw = yaw; app.targetYaw = yaw;
-      app.pitch = Math.max(-0.42, Math.min(0.42, pitch));
-      app.targetPitch = app.pitch;
-      app.camera.position.copy(app.camPos);
-      app.camera.fov = app.fov;
-      app.camera.lookAt(app.camPos.x + (-Math.sin(app.yaw) * Math.cos(app.pitch)) * 5, app.camPos.y + Math.sin(app.pitch) * 5, app.camPos.z + (Math.cos(app.yaw) * Math.cos(app.pitch)) * 5);
-      app.camera.updateMatrixWorld();
-
+      const pos = (side === "A" ? d.centerA : d.centerB).clone();
       const rect = el.viewportWrap.getBoundingClientRect();
       const W = rect.width, H = rect.height;
       const port = isPortrait();
@@ -3746,22 +4526,27 @@ window.SGIntro = (function () {
       const vpH = (app.viewMode === "split" && port) ? H / 2 : H;
       app.camera.aspect = vpW / Math.max(1, vpH);
       app.camera.updateProjectionMatrix();
-
-      const p = d.posB.clone().project(app.camera);
+      app.camera.updateMatrixWorld();
+      const p = pos.project(app.camera);
       let cx, cy;
+      const useA = side === "A";
       if (app.viewMode === "split") {
         if (port) {
           cx = rect.left + ((p.x + 1) / 2) * W;
-          cy = rect.top + H / 2 + ((1 - p.y) / 2) * (H / 2);
+          cy = useA
+            ? rect.top + ((1 - p.y) / 2) * (H / 2)
+            : rect.top + H / 2 + ((1 - p.y) / 2) * (H / 2);
         } else {
-          cx = rect.left + W / 2 + ((p.x + 1) / 2) * (W / 2);
+          cx = useA
+            ? rect.left + ((p.x + 1) / 2) * (W / 2)
+            : rect.left + W / 2 + ((p.x + 1) / 2) * (W / 2);
           cy = rect.top + ((1 - p.y) / 2) * H;
         }
       } else {
         cx = rect.left + ((p.x + 1) / 2) * W;
         cy = rect.top + ((1 - p.y) / 2) * H;
       }
-      return { x: cx, y: cy, name: d.name, type: d.type };
+      return { x: cx, y: cy, name: d.name, z: p.z };
     },
     triggerTapAt(x, y) { handleTap(x, y); }
   };
