@@ -1974,9 +1974,9 @@ window.SGPanoEngine = (function () {
     const sprites = {};
     spArr.forEach((k, idx) => { sprites[k] = loaded[idx + 1]; });
 
-    // Compositing resolution: 3072x768 (super crisp on phones, fast canvas compositing <40ms, low GPU RAM)
-    const W = 3072;
-    const H = 768;
+    // Compositing resolution: native 4096x1024 painted panorama (crisp on DPR 3 phones)
+    const W = 4096;
+    const H = 1024;
 
     const canvasA = document.createElement("canvas");
     canvasA.width = W; canvasA.height = H;
@@ -2137,6 +2137,10 @@ window.SGPanoEngine = (function () {
     }
 
     return {
+      canvasA,
+      canvasB,
+      canvasB,
+      cylGeo,
       meta: world.meta,
       variantName: variant.name,
       sceneA,
@@ -2165,692 +2169,272 @@ window.SGPanoEngine = (function () {
   };
 })();
 
-;
-// Second Glance — Virgo Level 1 3D diorama (Intended vs Divergent), original procedural geometry.
-window.SGDiorama = (function () {
-  const diffs = [];
+// ===== HYBRID: pixel-accurate difference masks (A vs B) =====
+(function () {
+  const E = window.SGPanoEngine;
+  const origBuild = E.buildPanoramaRoom;
 
-  function mat(color, opts) {
-    opts = opts || {};
-    return new THREE.MeshStandardMaterial({
-      color,
-      roughness: opts.roughness == null ? 0.72 : opts.roughness,
-      metalness: opts.metalness || 0,
-      emissive: opts.emissive || 0x000000,
-      emissiveIntensity: opts.emissiveIntensity == null ? 1 : opts.emissiveIntensity,
-      flatShading: opts.flat !== false,
-      transparent: !!opts.transparent,
-      opacity: opts.opacity == null ? 1 : opts.opacity
-    });
-  }
+  function wrapDu(a, b) { let d = a - b; if (d > 0.5) d -= 1; if (d < -0.5) d += 1; return d; }
 
-  function mesh(geo, material, x, y, z) {
-    const m = new THREE.Mesh(geo, material);
-    m.position.set(x || 0, y || 0, z || 0);
-    return m;
-  }
-
-  function tag(obj, id) {
-    obj.traverse((o) => { o.userData.diffId = id; });
-  }
-
-  // ---------- shared geometry ----------
-  const G = {};
-  function geos() {
-    if (G.ready) return;
-    G.ready = true;
-    G.sph = new THREE.SphereGeometry(1, 12, 9);
-    G.sphLo = new THREE.SphereGeometry(1, 8, 6);
-    G.ico = new THREE.IcosahedronGeometry(1, 0);
-    G.ico1 = new THREE.IcosahedronGeometry(1, 1);
-    G.cyl = new THREE.CylinderGeometry(1, 1, 1, 8);
-    G.island = new THREE.CylinderGeometry(1, 1, 1, 48);
-    G.under = new THREE.CylinderGeometry(1, 0.15, 1, 36);
-    G.cone = new THREE.ConeGeometry(1, 1, 7);
-    G.crystal = new THREE.OctahedronGeometry(1, 0);
-    G.box = new THREE.BoxGeometry(1, 1, 1);
-    G.torus = new THREE.TorusGeometry(1, 0.08, 6, 28);
-  }
-
-  const M = {};
-  function mats() {
-    if (M.ready) return;
-    M.ready = true;
-    M.grass = mat(0x3f8f62);
-    M.grassDark = mat(0x2d6b4a);
-    M.rock = mat(0x5b5478);
-    M.rockDark = mat(0x3d3858);
-    M.cliff = mat(0x4a4468);
-    M.trunk = mat(0x6b4a3a);
-    M.leaf = mat(0x2f7d5a);
-    M.leafLite = mat(0x49a36e);
-    M.leafPurp = mat(0x5b4a8a);
-    M.water = mat(0x2ec4d6, { roughness: 0.25, emissive: 0x146878, emissiveIntensity: 0.55, transparent: true, opacity: 0.92 });
-    M.fall = mat(0xb8f4ff, { emissive: 0x7ee7ff, emissiveIntensity: 0.85, roughness: 0.3, transparent: true, opacity: 0.88 });
-    M.crystal = mat(0x8ef0ff, { emissive: 0x3ad0ff, emissiveIntensity: 0.9, roughness: 0.25 });
-    M.crystalPink = mat(0xff9ad8, { emissive: 0xff5fbe, emissiveIntensity: 0.8, roughness: 0.25 });
-    M.crystalGold = mat(0xffe08a, { emissive: 0xffc24a, emissiveIntensity: 0.85, roughness: 0.28 });
-    M.flowerPink = mat(0xff7eb6, { emissive: 0xff4f9a, emissiveIntensity: 0.45 });
-    M.flowerBlue = mat(0x7aa7ff, { emissive: 0x4d78ff, emissiveIntensity: 0.4 });
-    M.flowerGold = mat(0xffd36a, { emissive: 0xffb020, emissiveIntensity: 0.5 });
-    M.flowerViolet = mat(0xc084fc, { emissive: 0x9b4dff, emissiveIntensity: 0.45 });
-    M.stem = mat(0x2f6b45);
-    M.stag = mat(0xf0d2a4, { emissive: 0x6a4a28, emissiveIntensity: 0.15 });
-    M.stagDark = mat(0xb08962);
-    M.fox = mat(0xff9a4a, { emissive: 0xff6a1a, emissiveIntensity: 0.18 });
-    M.foxCream = mat(0xffe2c4);
-    M.bird = mat(0x6ee7f0, { emissive: 0x2bb8c8, emissiveIntensity: 0.35 });
-    M.birdAlt = mat(0xffd166, { emissive: 0xffa000, emissiveIntensity: 0.4 });
-    M.mothWing = mat(0x8b7cff, { emissive: 0x6a4dff, emissiveIntensity: 0.55, transparent: true, opacity: 0.92 });
-    M.mothBody = mat(0x3a2a6a);
-    M.lantern = mat(0xffc857, { emissive: 0xffa51e, emissiveIntensity: 1.1 });
-    M.mushroom = mat(0x7ef0d2, { emissive: 0x2ad4b0, emissiveIntensity: 0.55 });
-    M.mushroomStem = mat(0xe7f6ef);
-    M.lily = mat(0xff8ad4, { emissive: 0xff4fb0, emissiveIntensity: 0.4 });
-    M.pad = mat(0x2f9a62);
-    M.star = new THREE.MeshBasicMaterial({ color: 0xfff6d2 });
-  }
-
-  function tree(x, z, scale, leafMat) {
-    const g = new THREE.Group();
-    const trunk = mesh(G.cyl, M.trunk, 0, 0.7 * scale, 0);
-    trunk.scale.set(0.16 * scale, 1.4 * scale, 0.16 * scale);
-    const c1 = mesh(G.ico1, leafMat || M.leaf, 0, 1.7 * scale, 0);
-    c1.scale.setScalar(0.85 * scale);
-    const c2 = mesh(G.ico, leafMat || M.leafLite, 0.35 * scale, 1.45 * scale, 0.15 * scale);
-    c2.scale.setScalar(0.5 * scale);
-    const c3 = mesh(G.ico, M.leafPurp, -0.3 * scale, 1.55 * scale, -0.1 * scale);
-    c3.scale.setScalar(0.42 * scale);
-    g.add(trunk, c1, c2, c3);
-    g.position.set(x, 0.35, z);
-    return g;
-  }
-
-  function crystalCluster(x, z, s, material) {
-    const g = new THREE.Group();
-    const a = mesh(G.crystal, material || M.crystal, 0, 0.45 * s, 0);
-    a.scale.set(0.22 * s, 0.55 * s, 0.22 * s);
-    const b = mesh(G.crystal, material || M.crystal, 0.22 * s, 0.28 * s, 0.05 * s);
-    b.scale.set(0.14 * s, 0.34 * s, 0.14 * s);
-    b.rotation.z = -0.4;
-    const c = mesh(G.crystal, material || M.crystal, -0.18 * s, 0.24 * s, 0.08 * s);
-    c.scale.set(0.12 * s, 0.3 * s, 0.12 * s);
-    c.rotation.z = 0.45;
-    g.add(a, b, c);
-    g.position.set(x, 0.35, z);
-    return g;
-  }
-
-  function flower(x, z, material, s) {
-    const g = new THREE.Group();
-    const stem = mesh(G.cyl, M.stem, 0, 0.18 * s, 0);
-    stem.scale.set(0.03 * s, 0.36 * s, 0.03 * s);
-    const head = mesh(G.ico, material, 0, 0.4 * s, 0);
-    head.scale.set(0.16 * s, 0.1 * s, 0.16 * s);
-    g.add(stem, head);
-    g.position.set(x, 0.35, z);
-    return g;
-  }
-
-  function mushroom(x, z, s) {
-    const g = new THREE.Group();
-    const stem = mesh(G.cyl, M.mushroomStem, 0, 0.16 * s, 0);
-    stem.scale.set(0.07 * s, 0.32 * s, 0.07 * s);
-    const cap = mesh(G.sph, M.mushroom, 0, 0.36 * s, 0);
-    cap.scale.set(0.26 * s, 0.14 * s, 0.26 * s);
-    g.add(stem, cap);
-    g.position.set(x, 0.35, z);
-    return g;
-  }
-
-  function stag() {
-    const g = new THREE.Group();
-    const body = mesh(G.sph, M.stag, 0, 0.78, 0);
-    body.scale.set(0.34, 0.30, 0.62);
-    const chest = mesh(G.sph, M.stag, 0, 0.86, 0.38);
-    chest.scale.set(0.28, 0.30, 0.28);
-    const neck = mesh(G.cyl, M.stag, 0, 1.18, 0.48);
-    neck.scale.set(0.11, 0.62, 0.11);
-    neck.rotation.x = 0.35;
-    const head = mesh(G.sph, M.stag, 0, 1.52, 0.66);
-    head.scale.set(0.16, 0.15, 0.24);
-    const snout = mesh(G.sph, M.stagDark, 0, 1.46, 0.88);
-    snout.scale.set(0.08, 0.07, 0.13);
-    g.add(body, chest, neck, head, snout);
-    [[-0.16, 0.32], [0.16, 0.32], [-0.16, -0.30], [0.16, -0.30]].forEach(([lx, lz]) => {
-      const leg = mesh(G.cyl, M.stagDark, lx, 0.30, lz);
-      leg.scale.set(0.055, 0.60, 0.055);
-      g.add(leg);
-    });
-    [-1, 1].forEach((side) => {
-      const ear = mesh(G.cone, M.stagDark, side * 0.14, 1.62, 0.58);
-      ear.scale.set(0.05, 0.14, 0.04);
-      ear.rotation.z = side * -0.7;
-      g.add(ear);
-      const main = mesh(G.cyl, M.crystal, side * 0.10, 1.92, 0.52);
-      main.scale.set(0.035, 0.62, 0.035);
-      main.rotation.z = side * -0.28;
-      const tine = mesh(G.crystal, M.crystal, side * 0.28, 2.02, 0.50);
-      tine.scale.set(0.045, 0.20, 0.045);
-      tine.rotation.z = side * -0.9;
-      const tine2 = mesh(G.crystal, M.crystal, side * 0.18, 2.22, 0.46);
-      tine2.scale.set(0.04, 0.16, 0.04);
-      g.add(main, tine, tine2);
-    });
-    const tail = mesh(G.sph, M.stagDark, 0, 0.86, -0.62);
-    tail.scale.set(0.07, 0.08, 0.1);
-    g.add(tail);
-    return g;
-  }
-
-  function fox() {
-    const g = new THREE.Group();
-    const body = mesh(G.sph, M.fox, 0, 0.38, 0);
-    body.scale.set(0.26, 0.2, 0.46);
-    const head = mesh(G.sph, M.fox, 0, 0.52, 0.4);
-    head.scale.set(0.18, 0.16, 0.2);
-    const chest = mesh(G.sph, M.foxCream, 0, 0.34, 0.28);
-    chest.scale.set(0.14, 0.12, 0.16);
-    const tail = mesh(G.sph, M.fox, 0, 0.42, -0.48);
-    tail.scale.set(0.12, 0.12, 0.32);
-    const tip = mesh(G.sph, M.foxCream, 0, 0.46, -0.72);
-    tip.scale.set(0.08, 0.08, 0.1);
-    g.add(body, head, chest, tail, tip);
-    [-1, 1].forEach((s) => {
-      const ear = mesh(G.cone, M.fox, s * 0.1, 0.7, 0.38);
-      ear.scale.set(0.06, 0.16, 0.05);
-      g.add(ear);
-      const legF = mesh(G.cyl, M.stagDark, s * 0.1, 0.16, 0.18);
-      legF.scale.set(0.04, 0.32, 0.04);
-      const legB = mesh(G.cyl, M.stagDark, s * 0.1, 0.16, -0.18);
-      legB.scale.set(0.04, 0.32, 0.04);
-      g.add(legF, legB);
-    });
-    return g;
-  }
-
-  function bird(material) {
-    const g = new THREE.Group();
-    const body = mesh(G.sph, material, 0, 0, 0);
-    body.scale.set(0.12, 0.1, 0.2);
-    const head = mesh(G.sph, material, 0, 0.1, 0.16);
-    head.scale.set(0.08, 0.08, 0.08);
-    const beak = mesh(G.cone, M.crystalGold, 0, 0.09, 0.26);
-    beak.scale.set(0.03, 0.08, 0.03);
-    beak.rotation.x = Math.PI / 2;
-    const wingL = mesh(G.sph, material, -0.14, 0.02, 0);
-    wingL.scale.set(0.16, 0.03, 0.1);
-    const wingR = mesh(G.sph, material, 0.14, 0.02, 0);
-    wingR.scale.set(0.16, 0.03, 0.1);
-    const tail = mesh(G.cone, material, 0, 0.02, -0.22);
-    tail.scale.set(0.06, 0.16, 0.03);
-    tail.rotation.x = -Math.PI / 2;
-    g.add(body, head, beak, wingL, wingR, tail);
-    return g;
-  }
-
-  function moth() {
-    const g = new THREE.Group();
-    const body = mesh(G.sph, M.mothBody, 0, 0, 0);
-    body.scale.set(0.05, 0.05, 0.16);
-    const wingL = mesh(G.sph, M.mothWing, -0.16, 0.02, 0.02);
-    wingL.scale.set(0.2, 0.02, 0.14);
-    wingL.rotation.z = 0.3;
-    const wingR = mesh(G.sph, M.mothWing, 0.16, 0.02, 0.02);
-    wingR.scale.set(0.2, 0.02, 0.14);
-    wingR.rotation.z = -0.3;
-    g.add(body, wingL, wingR);
-    return g;
-  }
-
-  function lantern() {
-    const g = new THREE.Group();
-    const body = mesh(G.sph, M.lantern, 0, 0, 0);
-    body.scale.set(0.16, 0.22, 0.16);
-    const cap = mesh(G.cyl, M.crystalGold, 0, 0.24, 0);
-    cap.scale.set(0.08, 0.05, 0.08);
-    g.add(body, cap);
-    return g;
-  }
-
-  function lily() {
-    const g = new THREE.Group();
-    const pad = mesh(G.cyl, M.pad, 0, 0, 0);
-    pad.scale.set(0.28, 0.03, 0.28);
-    const bloom = mesh(G.ico, M.lily, 0, 0.08, 0);
-    bloom.scale.set(0.12, 0.08, 0.12);
-    g.add(pad, bloom);
-    return g;
-  }
-
-  function buildIsland() {
-    const root = new THREE.Group();
-    const top = mesh(G.island, M.grass, 0, 0.15, 0);
-    top.scale.set(5.4, 0.4, 5.4);
-    const rim = mesh(G.island, M.grassDark, 0, -0.12, 0);
-    rim.scale.set(5.55, 0.22, 5.55);
-    const under = mesh(G.under, M.rock, 0, -2.2, 0);
-    under.scale.set(5.3, 4.0, 5.3);
-    const under2 = mesh(G.ico, M.rockDark, 0.4, -3.6, -0.3);
-    under2.scale.set(1.6, 1.3, 1.5);
-    root.add(top, rim, under, under2);
-
-    // pool
-    const pool = mesh(G.cyl, M.water, 0.3, 0.37, 1.5);
-    pool.scale.set(1.7, 0.05, 1.25);
-    root.add(pool);
-
-    // back cliff + waterfall
-    const cliff = mesh(G.ico1, M.cliff, -0.2, 1.7, -3.7);
-    cliff.scale.set(2.2, 1.8, 1.1);
-    const cliff2 = mesh(G.ico, M.rockDark, 1.3, 1.1, -3.5);
-    cliff2.scale.set(1.1, 1.2, 0.8);
-    const fall = mesh(G.box, M.fall, -0.15, 1.65, -2.15);
-    fall.scale.set(1.15, 2.4, 0.08);
-    const streakMat = mat(0xe8fdff, { emissive: 0xb8f6ff, emissiveIntensity: 1.1, roughness: 0.2 });
-    [-0.32, 0, 0.34].forEach((sx, i) => {
-      const st = mesh(G.box, streakMat, -0.15 + sx, 1.65, -2.08);
-      st.scale.set(0.12, 2.35 - i * 0.08, 0.04);
-      root.add(st);
-    });
-    root.add(cliff, cliff2, fall);
-
-    // trees
-    root.add(tree(-3.3, -1.6, 1.25, M.leaf));
-    root.add(tree(3.4, -1.2, 1.15, M.leafLite));
-    root.add(tree(-2.6, 2.2, 0.95, M.leafPurp));
-    root.add(tree(2.8, 2.4, 1.05, M.leaf));
-    root.add(tree(0.6, -2.0, 0.85, M.leaf)); // smaller back tree
-    root.add(tree(-4.0, 0.6, 0.8, M.leafLite));
-
-    // rocks
-    const r1 = mesh(G.ico, M.rock, -1.6, 0.55, -2.4);
-    r1.scale.set(0.7, 0.5, 0.6);
-    const r2 = mesh(G.ico, M.rockDark, 2.2, 0.5, -2.2);
-    r2.scale.set(0.8, 0.55, 0.55);
-    const r3 = mesh(G.ico, M.rock, 3.6, 0.48, 0.8);
-    r3.scale.set(0.55, 0.38, 0.5);
-    root.add(r1, r2, r3);
-
-    // decorative flora
-    root.add(crystalCluster(-3.6, -0.4, 1.1, M.crystal));
-    root.add(crystalCluster(3.8, -2.4, 0.9, M.crystalPink));
-    root.add(flower(-1.2, 2.8, M.flowerPink, 1.1));
-    root.add(flower(-0.6, 3.1, M.flowerBlue, 0.9));
-    root.add(flower(1.6, 3.0, M.flowerGold, 1.0));
-    root.add(flower(2.2, 2.6, M.flowerViolet, 0.85));
-    root.add(mushroom(-2.0, 1.2, 1.0));
-    root.add(mushroom(-2.3, 1.5, 0.7));
-    root.add(mushroom(1.1, -2.6, 0.9));
-
-    // animals that are not differences
-    const mothA = moth();
-    mothA.position.set(-1.4, 2.3, 0.4);
-    mothA.rotation.y = 0.4;
-    const mothB = moth();
-    mothB.position.set(1.8, 2.6, -0.6);
-    mothB.scale.setScalar(0.8);
-    root.add(mothA, mothB);
-
-    return root;
-  }
-
-  function addSky(scene) {
-    const skyGeo = new THREE.SphereGeometry(48, 24, 16);
-    const skyMat = new THREE.ShaderMaterial({
-      side: THREE.BackSide,
-      depthWrite: false,
-      uniforms: {
-        top: { value: new THREE.Color(0x2a1860) },
-        mid: { value: new THREE.Color(0x6a3a96) },
-        bot: { value: new THREE.Color(0x3a2468) }
-      },
-      vertexShader: "varying vec3 vP; void main(){ vP = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }",
-      fragmentShader: "varying vec3 vP; uniform vec3 top; uniform vec3 mid; uniform vec3 bot; void main(){ float h = normalize(vP).y; vec3 c = mix(bot, mid, smoothstep(-0.15, 0.25, h)); c = mix(c, top, smoothstep(0.2, 0.75, h)); gl_FragColor = vec4(c, 1.0); }"
-    });
-    const sky = new THREE.Mesh(skyGeo, skyMat);
-    scene.add(sky);
-
-    // star field
-    const n = 220;
-    const pos = new Float32Array(n * 3);
-    for (let i = 0; i < n; i++) {
-      const a = (i * 2.399) % (Math.PI * 2);
-      const y = 0.15 + ((i * 37) % 100) / 100 * 0.8;
-      const r = 42;
-      const rr = Math.sqrt(Math.max(0, 1 - y * y));
-      pos[i * 3] = Math.cos(a) * rr * r;
-      pos[i * 3 + 1] = y * r;
-      pos[i * 3 + 2] = Math.sin(a) * rr * r;
+  function computeMasks(canvasA, canvasB, diffs) {
+    const W = canvasA.width, H = canvasA.height;
+    const A = canvasA.getContext("2d").getImageData(0, 0, W, H).data;
+    const B = canvasB.getContext("2d").getImageData(0, 0, W, H).data;
+    const N = W * H;
+    const changed = new Uint8Array(N);
+    for (let i = 0, p = 0; i < N; i++, p += 4) {
+      const d = Math.max(Math.abs(A[p] - B[p]), Math.abs(A[p + 1] - B[p + 1]), Math.abs(A[p + 2] - B[p + 2]));
+      if (d > 10) changed[i] = 1;
     }
-    const sg = new THREE.BufferGeometry();
-    sg.setAttribute("position", new THREE.BufferAttribute(pos, 3));
-    scene.add(new THREE.Points(sg, new THREE.PointsMaterial({ color: 0xfff4d0, size: 1.1, sizeAttenuation: true })));
-
-    // Virgo-like constellation overhead (original placement, not a copied chart image)
-    const stars = [
-      [-4.2, 8.6, -12], [-2.2, 9.4, -12.4], [-0.2, 8.8, -12.2], [1.8, 9.6, -12.5],
-      [3.6, 8.7, -12.1], [1.2, 7.4, -11.6], [-1.2, 7.1, -11.5], [-3.2, 7.6, -11.7],
-      [5.0, 7.8, -11.8], [2.6, 6.6, -11.2], [-5.2, 7.7, -11.7], [0.3, 10.4, -12.8]
-    ];
-    const starGroup = new THREE.Group();
-    stars.forEach((p, i) => {
-      const s = mesh(G.sphLo, M.star, p[0], p[1], p[2]);
-      s.scale.setScalar(i === 4 ? 0.22 : 0.13); // Spica-like brightest
-      starGroup.add(s);
-    });
-    const linePos = [];
-    const links = [[0,1],[1,2],[2,3],[3,4],[2,5],[5,6],[6,7],[7,0],[4,8],[5,9],[7,10],[3,11]];
-    links.forEach(([a, b]) => {
-      linePos.push(...stars[a], ...stars[b]);
-    });
-    const lg = new THREE.BufferGeometry();
-    lg.setAttribute("position", new THREE.Float32BufferAttribute(linePos, 3));
-    starGroup.add(new THREE.LineSegments(lg, new THREE.LineBasicMaterial({ color: 0xd8c8ff, transparent: true, opacity: 0.75 })));
-    scene.add(starGroup);
-  }
-
-  function lights(scene) {
-    scene.add(new THREE.HemisphereLight(0xc8d8ff, 0x3a2858, 0.95));
-    const sun = new THREE.DirectionalLight(0xffe6c8, 1.15);
-    sun.position.set(6, 10, 8);
-    scene.add(sun);
-    const fill = new THREE.DirectionalLight(0x8ad4ff, 0.35);
-    fill.position.set(-6, 4, -4);
-    scene.add(fill);
-    scene.fog = new THREE.Fog(0x2a1c4e, 28, 60);
-  }
-
-  function proxyAt(parent, pos, radius, id) {
-    const p = new THREE.Mesh(
-      new THREE.SphereGeometry(radius, 10, 8),
-      new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false })
-    );
-    p.position.copy(pos);
-    p.userData.diffId = id;
-    p.userData.isProxy = true;
-    parent.add(p);
-    return p;
-  }
-
-  function worldCenter(obj) {
-    const box = new THREE.Box3().setFromObject(obj);
-    const c = new THREE.Vector3();
-    box.getCenter(c);
-    return c;
-  }
-
-  function buildDioramaRoom() {
-    geos();
-    mats();
-    diffs.length = 0;
-
-    const intended = new THREE.Group();
-    intended.add(buildIsland());
-
-    // Difference objects placed on the intended scene
-    const stagObj = stag();
-    stagObj.position.set(-2.0, 0.35, 1.55);
-    stagObj.rotation.y = 0.65;
-    stagObj.scale.setScalar(1.7);
-    intended.add(stagObj);
-
-    const foxObj = fox();
-    foxObj.position.set(2.15, 0.35, 1.85);
-    foxObj.rotation.y = -0.8;
-    foxObj.scale.setScalar(1.7);
-    intended.add(foxObj);
-
-    const birdObj = bird(M.bird);
-    birdObj.position.set(-1.15, 2.7, -0.7);
-    birdObj.scale.setScalar(1.8);
-    intended.add(birdObj);
-
-    const orchid = flower(0.9, 2.7, M.flowerPink, 1.35);
-    intended.add(orchid);
-
-    const crystal = crystalCluster(1.5, 0.6, 1.15, M.crystalGold);
-    intended.add(crystal);
-
-    const mush = mushroom(3.1, 1.7, 1.15);
-    intended.add(mush);
-
-    const lant = lantern();
-    lant.position.set(-3.0, 2.3, 0.2);
-    intended.add(lant);
-
-    const lilyObj = lily();
-    lilyObj.position.set(0.1, 0.42, 1.7);
-    intended.add(lilyObj);
-
-    const rock = mesh(G.ico, M.rock, -3.5, 0.55, 1.8);
-    rock.scale.set(0.55, 0.4, 0.48);
-    intended.add(rock);
-
-    // side / behind objects
-    const backCrystal = crystalCluster(-3.7, -3.15, 1.05, M.crystalPink); // behind left trees, seen from the left orbit
-    intended.add(backCrystal);
-
-    const leftHidden = mushroom(-4.35, -1.9, 1.05); // behind left tree from front
-    intended.add(leftHidden);
-
-    const rightHidden = flower(4.35, -1.5, M.flowerGold, 1.2); // behind right tree
-    intended.add(rightHidden);
-
-    const behindFall = lantern();
-    behindFall.position.set(3.55, 1.35, -3.15);
-    behindFall.scale.setScalar(0.9);
-    intended.add(behindFall);
-
-    const rearBushFlower = flower(4.15, -2.85, M.flowerViolet, 1.2);
-    intended.add(rearBushFlower);
-
-    // tiny zoom-only
-    const tinyGem = mesh(G.crystal, M.crystal, 3.55, 0.72, 0.85);
-    tinyGem.scale.set(0.07, 0.12, 0.07);
-    intended.add(tinyGem);
-
-    const tinyBloom = flower(-0.2, 3.35, M.flowerBlue, 0.38);
-    intended.add(tinyBloom);
-
-
-    const canopy = intended; // recolor a canopy child later by finding tree
-    const sideBird = bird(M.birdAlt);
-    sideBird.position.set(3.35, 2.25, -0.6);
-    sideBird.scale.setScalar(1.7);
-    intended.add(sideBird);
-
-    const poseFox = null;
-
-    const divergent = intended.clone(true);
-
-    // helpers to find cloned objects by matching position roughly — better keep references via clone mapping
-    // clone copies userData, so tag before clone.
-    const records = [];
-    function reg(id, name, kind, objA, objB, extra) {
-      records.push(Object.assign({ id, name, kind, objA, objB }, extra || {}));
+    // Connected components of changed pixels, joining gaps up to 2 px (and across the wrap seam).
+    const label = new Int32Array(N).fill(-1);
+    const comps = [];
+    const stack = new Int32Array(N);
+    for (let s = 0; s < N; s++) {
+      if (!changed[s] || label[s] !== -1) continue;
+      const id = comps.length;
+      let sp = 0; stack[sp++] = s; label[s] = id;
+      const pix = [];
+      while (sp) {
+        const cur = stack[--sp];
+        const cx = cur % W, cy = (cur - cx) / W;
+        pix.push(cur);
+        for (let dy = -1; dy <= 1; dy++) {
+          const yy = cy + dy; if (yy < 0 || yy >= H) continue;
+          for (let dx = -1; dx <= 1; dx++) {
+            const xx = ((cx + dx) % W + W) % W;
+            const ni = yy * W + xx;
+            if (changed[ni] && label[ni] === -1) { label[ni] = id; stack[sp++] = ni; }
+          }
+        }
+      }
+      comps.push(pix);
     }
-
-    // Map original objects to clones by traversal order
-    const srcList = [];
-    const dstList = [];
-    intended.traverse((o) => srcList.push(o));
-    divergent.traverse((o) => dstList.push(o));
-    const map = new Map();
-    for (let i = 0; i < srcList.length; i++) map.set(srcList[i], dstList[i]);
-
-    function B(obj) { return map.get(obj); }
-
-    // 1 stag removed
-    B(stagObj).visible = false;
-    reg(0, "Crystal-Antlered Stag", "remove", stagObj, B(stagObj), { anchorA: stagObj, anchorB: stagObj });
-
-    // 2 fox recolor
-    B(foxObj).traverse((o) => {
-      if (o.isMesh && o.material === M.fox) {
-        o.material = mat(0x7ad0ff, { emissive: 0x2a88cc, emissiveIntensity: 0.35 });
+    const anchors = diffs.map((d) => d.type === "move" ? [[d.uA, d.vA], [d.uB, d.vB]] : [[d.uA, d.vA]]);
+    const owned = diffs.map(() => []);
+    comps.forEach((pix) => {
+      if (pix.length < 40) return; // specks / compression noise
+      let sx = 0, sy = 0;
+      // circular mean for x
+      let sc = 0, ss = 0;
+      pix.forEach((i) => { const x = i % W; const a = (x / W) * Math.PI * 2; sc += Math.cos(a); ss += Math.sin(a); sy += (i - x) / W; });
+      let cu = Math.atan2(ss, sc) / (Math.PI * 2); cu = ((cu % 1) + 1) % 1;
+      const cv = (sy / pix.length + 0.5) / H;
+      let best = -1, bd = 1e9;
+      for (let k = 0; k < diffs.length; k++) for (const [au, av] of anchors[k]) {
+        const dd = Math.hypot(wrapDu(cu, au) * 4, cv - av);
+        if (dd < bd) { bd = dd; best = k; }
+      }
+      if (best < 0 || bd >= 0.32) return;
+      // Objects whose soft halos touch form one component. If this component covers
+      // two or more different authored anchors, split its pixels by nearest anchor.
+      const ids = new Set();
+      let minX = 1e9, maxX = -1e9, minY = 1e9, maxY = -1e9;
+      pix.forEach((i) => { const x = i % W, y = (i - x) / W; minX = Math.min(minX, x); maxX = Math.max(maxX, x); minY = Math.min(minY, y); maxY = Math.max(maxY, y); });
+      // seam-aware x extent: use unwrapped x relative to centroid
+      let umin = 1e9, umax = -1e9;
+      pix.forEach((i) => { const x = i % W; const xu = wrapDu((x + 0.5) / W, cu) * W; umin = Math.min(umin, xu); umax = Math.max(umax, xu); });
+      for (let k = 0; k < diffs.length; k++) for (const [au, av] of anchors[k]) {
+        const ax = wrapDu(au, cu) * W;
+        const ay = av * H;
+        if (ax >= umin - 20 && ax <= umax + 20 && ay >= minY - 20 && ay <= maxY + 20) ids.add(k);
+      }
+      if (ids.size >= 2) {
+        const parts = diffs.map(() => []);
+        pix.forEach((i) => {
+          const x = i % W, y = (i - x) / W;
+          const u = (x + 0.5) / W, v = (y + 0.5) / H;
+          let b = -1, bdd = 1e9;
+          for (let k = 0; k < diffs.length; k++) for (const [au, av] of anchors[k]) {
+            const dd = Math.hypot(wrapDu(u, au) * 4, v - av);
+            if (dd < bdd) { bdd = dd; b = k; }
+          }
+          if (b >= 0) parts[b].push(i);
+        });
+        parts.forEach((pp, k) => { if (pp.length >= 40) owned[k].push(pp); });
+      } else {
+        owned[best].push(pix);
       }
     });
-    reg(1, "Spirit Fox Recolored", "recolor", foxObj, B(foxObj));
 
-    // 3 moth added in divergent
-    const addedMoth = moth();
-    addedMoth.position.set(0.4, 2.15, 1.8);
-    addedMoth.scale.setScalar(1.15);
-    divergent.add(addedMoth);
-    reg(2, "Cosmic Moth Appears", "add", null, addedMoth);
-
-    // 4 bird swapped
-    const birdB = B(birdObj);
-    birdB.visible = false;
-    const swapBird = bird(M.birdAlt);
-    swapBird.position.copy(birdObj.position);
-    swapBird.rotation.y = Math.PI;
-    divergent.add(swapBird);
-    reg(3, "Luminous Bird Swapped", "swap", birdObj, swapBird);
-
-    // 5 orchid recolor
-    B(orchid).traverse((o) => {
-      if (o.isMesh && o.material === M.flowerPink) o.material = M.flowerBlue;
-    });
-    reg(4, "Orchid Blossom Recolored", "recolor", orchid, B(orchid));
-
-    // 6 crystal scaled
-    B(crystal).scale.setScalar(1.7);
-    reg(5, "Golden Crystal Enlarged", "scale", crystal, B(crystal));
-
-    // 7 mushroom rotated
-    B(mush).rotation.y = 1.3;
-    B(mush).rotation.z = 0.55;
-    reg(6, "Mushroom Tilted", "rotate", mush, B(mush));
-
-    // 8 lantern moved
-    B(lant).position.x += 0.85;
-    B(lant).position.y -= 0.35;
-    reg(7, "Lantern Moved", "move", lant, B(lant));
-
-    // 9 lily removed
-    B(lilyObj).visible = false;
-    reg(8, "Pond Lily Missing", "remove", lilyObj, B(lilyObj));
-
-    // 10 rock rotated
-    B(rock).rotation.y = 1.1;
-    B(rock).scale.set(0.7, 0.32, 0.4);
-    reg(9, "Mossy Rock Turned", "rotate", rock, B(rock));
-
-    // 11 back crystal removed (behind)
-    B(backCrystal).visible = false;
-    reg(10, "Hidden Rear Crystal", "remove", backCrystal, B(backCrystal));
-
-    // 12 left hidden mushroom recolor
-    B(leftHidden).traverse((o) => {
-      if (o.isMesh && o.material === M.mushroom) o.material = M.crystalPink;
-    });
-    reg(11, "Side Mushroom Recolored", "recolor", leftHidden, B(leftHidden));
-
-    // 13 right hidden flower removed
-    B(rightHidden).visible = false;
-    reg(12, "Side Flower Missing", "remove", rightHidden, B(rightHidden));
-
-    // 14 lantern behind waterfall moved
-    B(behindFall).position.y += 0.55;
-    reg(13, "Lantern Behind Falls", "move", behindFall, B(behindFall));
-
-    // 15 rear flower scaled
-    B(rearBushFlower).scale.setScalar(1.8);
-    reg(14, "Rear Flower Enlarged", "scale", rearBushFlower, B(rearBushFlower));
-
-    // 16 tiny gem removed
-    B(tinyGem).visible = false;
-    reg(15, "Tiny Crystal on Rock", "remove", tinyGem, B(tinyGem), { tiny: true });
-
-    // 17 tiny bloom recolor
-    B(tinyBloom).traverse((o) => {
-      if (o.isMesh && o.material === M.flowerBlue) o.material = M.flowerGold;
-    });
-    reg(16, "Tiny Bloom Recolored", "recolor", tinyBloom, B(tinyBloom), { tiny: true });
-
-    // 18 tiny charm added
-    const charm = mesh(G.sphLo, M.crystalPink, -3.55, 1.85, 0.55);
-    charm.scale.setScalar(0.08);
-    divergent.add(charm);
-    reg(17, "Tiny Star Charm", "add", null, charm, { tiny: true });
-
-    // 19 side bird pose: wings raised
-    const sb = B(sideBird);
-    sb.rotation.z = 0.7;
-    sb.position.y += 0.15;
-    reg(18, "Bird Pose Changed", "pose", sideBird, sb);
-
-    // 20 canopy recolor on central tree — find a leaf mesh near center back
-    let canopyMesh = null;
-    intended.traverse((o) => {
-      if (!canopyMesh && o.isMesh && o.material === M.leaf && o.parent && Math.abs(o.parent.position.x - 0.6) < 0.01 && Math.abs(o.parent.position.z + 2.0) < 0.01) {
-        canopyMesh = o;
-      }
-    });
-    if (canopyMesh) {
-      B(canopyMesh).material = mat(0xd46ad8, { emissive: 0x8a2a9a, emissiveIntensity: 0.35 });
+    function regionFrom(pixels) {
+      let minX = 1e9, maxX = -1e9, minY = 1e9, maxY = -1e9, sx = 0, sy = 0;
+      pixels.forEach(([x, y]) => { minX = Math.min(minX, x); maxX = Math.max(maxX, x); minY = Math.min(minY, y); maxY = Math.max(maxY, y); sx += x; sy += y; });
+      return { minX, maxX, minY, maxY, cx: (minX + maxX + 1) / 2, cy: (minY + maxY + 1) / 2, gx: sx / pixels.length, gy: sy / pixels.length, count: pixels.length };
     }
-    if (canopyMesh && canopyMesh.parent) {
-        tag(canopyMesh.parent, 19);
-        tag(B(canopyMesh).parent, 19);
-      }
-      reg(19, "Canopy Color Shift", "recolor", canopyMesh ? canopyMesh.parent : null, canopyMesh ? B(canopyMesh).parent : null);
 
-    const sceneA = new THREE.Scene();
-    const sceneB = new THREE.Scene();
-    lights(sceneA); lights(sceneB);
-    addSky(sceneA); addSky(sceneB);
-    sceneA.add(intended);
-    sceneB.add(divergent);
-
-    const outDiffs = [];
-    records.forEach((r) => {
-      const anchorA = r.objA || r.objB;
-      const anchorB = r.objB || r.objA;
-      intended.updateMatrixWorld(true);
-      divergent.updateMatrixWorld(true);
-      const cA = anchorA ? worldCenter(anchorA) : new THREE.Vector3();
-      const cB = anchorB ? worldCenter(anchorB) : cA.clone();
-      const size = new THREE.Vector3();
-      if (anchorA) new THREE.Box3().setFromObject(anchorA).getSize(size);
-      else if (anchorB) new THREE.Box3().setFromObject(anchorB).getSize(size);
-      const extent = Math.max(size.x, size.y, size.z);
-      const radius = r.tiny ? 0.22 : Math.min(0.95, Math.max(0.32, extent * 0.48));
-
-      if (r.objA) tag(r.objA, r.id);
-      if (r.objB) tag(r.objB, r.id);
-
-      const proxA = proxyAt(sceneA, cA, radius, r.id);
-      const proxB = proxyAt(sceneB, cB, radius, r.id);
-
-      outDiffs.push({
-        id: r.id,
-        name: r.name,
-        kind: r.kind,
-        tiny: !!r.tiny,
-        objA: r.objA,
-        objB: r.objB,
-        centerA: cA,
-        centerB: cB,
-        radius,
-        proxA,
-        proxB
-      });
+    diffs.forEach((d, k) => {
+      const u0 = d.type === "move" ? (d.uA + d.uB) / 2 : d.uA;
+      let groupsC = owned[k].sort((a, b) => b.length - a.length);
+      if (groupsC.length) groupsC = groupsC.filter((c, ci) => ci === 0 || c.length >= Math.max(300, groupsC[0].length * 0.04));
+      const pix = [];
+      groupsC.forEach((c) => c.forEach((i) => {
+        const x = i % W, y = (i - x) / W;
+        const xu = u0 * W + wrapDu((x + 0.5) / W, u0) * W;
+        pix.push([xu, y]);
+      }));
+      let groups;
+      if (d.type === "move" && pix.length) {
+        const gA = [], gB = [];
+        pix.forEach((p) => {
+          const u = p[0] / W, v = (p[1] + 0.5) / H;
+          const dA = Math.hypot(wrapDu(u, d.uA) * 4, v - d.vA);
+          const dB = Math.hypot(wrapDu(u, d.uB) * 4, v - d.vB);
+          (dA <= dB ? gA : gB).push(p);
+        });
+        groups = [gA, gB].filter((g) => g.length);
+      } else groups = [pix];
+      d.maskPixels = pix;
+      d.maskGroups = groups;
+      d.regions = groups.filter((g) => g.length).map(regionFrom);
+      const all = pix.length ? regionFrom(pix) : { cx: d.uA * W, cy: d.vA * H, minX: d.uA * W - 20, maxX: d.uA * W + 20, minY: d.vA * H - 20, maxY: d.vA * H + 20, count: 0 };
+      d.maskAll = all;
+      d.hotU = ((all.cx / W) % 1 + 1) % 1;
+      d.hotV = (all.cy + 0.5) / H;
     });
+    return { W, H };
+  }
 
-    return {
-      sceneA,
-      sceneB,
-      diffs: outDiffs,
-      intended,
-      divergent,
-      dispose() {}
+  // Build outline + ring overlay canvases for found differences.
+  function drawFoundOverlay(ctx, W, H, d, color) {
+    const mask = new Uint8Array(W * H);
+    d.maskPixels.forEach(([x, y]) => {
+      const xx = ((Math.round(x) % W) + W) % W;
+      mask[y * W + xx] = 1;
+    });
+    // close small gaps
+    const dil = new Uint8Array(W * H);
+    const R = 3;
+    d.maskPixels.forEach(([x, y]) => {
+      const xx0 = Math.round(x);
+      for (let dy = -R; dy <= R; dy++) for (let dx = -R; dx <= R; dx++) {
+        if (dx * dx + dy * dy > R * R) continue;
+        const yy = y + dy; if (yy < 0 || yy >= H) continue;
+        const xx = ((xx0 + dx) % W + W) % W;
+        dil[yy * W + xx] = 1;
+      }
+    });
+    // outline = dilated mask pixels adjacent to outside, plus a soft glow band
+    const img = ctx.getImageData(0, 0, W, H);
+    const out = img.data;
+    const col = color || [110, 255, 190];
+    // distance from dilated boundary via small search
+    const band = 7;
+    let bx0 = W, bx1 = -1, by0 = H, by1 = -1;
+    d.maskPixels.forEach(([x, y]) => { const xx = ((Math.round(x) % W) + W) % W; bx0 = Math.min(bx0, xx); bx1 = Math.max(bx1, xx); by0 = Math.min(by0, y); by1 = Math.max(by1, y); });
+    const seamSpan = (bx1 - bx0) > W * 0.5;
+    const pad = R + band + 2;
+    const y0 = Math.max(0, by0 - pad), y1 = Math.min(H - 1, by1 + pad);
+    const xStart = seamSpan ? 0 : bx0 - pad, xEnd = seamSpan ? W - 1 : bx1 + pad;
+    for (let y = y0; y <= y1; y++) {
+      for (let xr = xStart; xr <= xEnd; xr++) {
+        const x = ((xr % W) + W) % W;
+        const i = y * W + x;
+        if (!dil[i]) {
+          // outside: glow if near dilated mask
+          let near = 99;
+          for (let dy = -band; dy <= band && near > 0; dy++) {
+            const yy = y + dy; if (yy < 0 || yy >= H) continue;
+            for (let dx = -band; dx <= band; dx++) {
+              if (dx * dx + dy * dy > band * band) continue;
+              const xx = ((x + dx) % W + W) % W;
+              if (dil[yy * W + xx]) { near = Math.min(near, Math.sqrt(dx * dx + dy * dy)); }
+            }
+          }
+          if (near < band) {
+            const a = Math.pow(1 - near / band, 1.6) * 0.55;
+            const p = i * 4;
+            const na = Math.min(1, out[p + 3] / 255 + a);
+            out[p] = col[0]; out[p + 1] = col[1]; out[p + 2] = col[2]; out[p + 3] = Math.round(na * 255);
+          }
+          continue;
+        }
+        // inside dilated: boundary if any 4-neighbour outside
+        let edge = false;
+        for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1], [2, 0], [-2, 0], [0, 2], [0, -2]]) {
+          const yy = y + dy; if (yy < 0 || yy >= H) { edge = true; break; }
+          const xx = ((x + dx) % W + W) % W;
+          if (!dil[yy * W + xx]) { edge = true; break; }
+        }
+        const p = i * 4;
+        if (edge) {
+          out[p] = 235; out[p + 1] = 255; out[p + 2] = 245; out[p + 3] = 245;
+        } else {
+          // faint inner tint so the changed shape reads as highlighted
+          const a = 0.16;
+          out[p] = col[0]; out[p + 1] = col[1]; out[p + 2] = col[2];
+          out[p + 3] = Math.max(out[p + 3], Math.round(a * 255));
+        }
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+
+    // rings sized to each region's bounding box
+    d.regions.forEach((r) => {
+      const cx = r.cx, cy = r.cy + 0.5;
+      const rx = (r.maxX - r.minX + 1) / 2 + 12;
+      const ry = (r.maxY - r.minY + 1) / 2 + 12;
+      for (const shift of [-W, 0, W]) {
+        ctx.save();
+        ctx.strokeStyle = "rgba(140, 255, 205, 0.95)";
+        ctx.lineWidth = 4;
+        ctx.shadowColor = "rgba(90, 255, 190, 0.9)";
+        ctx.shadowBlur = 14;
+        ctx.beginPath();
+        ctx.ellipse(cx + shift, cy, rx, ry, 0, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+    });
+  }
+
+  E.buildPanoramaRoom = async function (worldId, selectedKeys, variantIdx, subtlety) {
+    const room = await origBuild(worldId, selectedKeys, variantIdx, subtlety);
+    const canvasA = room.canvasA, canvasB = room.canvasB;
+    computeMasks(canvasA, canvasB, room.diffs);
+    // Re-center each difference on its real changed pixels (mask bounding-box center).
+    room.diffs.forEach((d) => {
+      const regs = d.regions || [];
+      if (!regs.length) return;
+      const W0 = canvasA.width, H0 = canvasA.height;
+      const toUV = (r) => [(((r.cx / W0) % 1) + 1) % 1, (r.cy + 0.5) / H0];
+      if (d.type === "move" && regs.length === 2) {
+        const [ua, va] = toUV(regs[0]);
+        const [ub, vb] = toUV(regs[1]);
+        d.uA = ua; d.vA = va; d.uB = ub; d.vB = vb;
+      } else {
+        const [u, v] = toUV(d.maskAll);
+        d.uA = u; d.vA = v; d.uB = u; d.vB = v;
+      }
+      d.posA = E.uvToWorld3D(d.uA, d.vA, 0.15);
+      d.posB = E.uvToWorld3D(d.uB, d.vB, 0.15);
+    });
+    const W = canvasA.width, H = canvasA.height;
+    const ovA = document.createElement("canvas"); ovA.width = W; ovA.height = H;
+    const ovB = document.createElement("canvas"); ovB.width = W; ovB.height = H;
+    const mk = (cv) => {
+      const t = new THREE.CanvasTexture(cv);
+      t.colorSpace = THREE.SRGBColorSpace;
+      t.minFilter = THREE.LinearFilter;
+      const m = new THREE.Mesh(room.cylGeo, new THREE.MeshBasicMaterial({ map: t, side: THREE.DoubleSide, transparent: true, depthWrite: false }));
+      m.scale.set(-1, 1, 1);
+      m.scale.multiplyScalar(0.992);
+      m.renderOrder = 5;
+      m.raycast = function () {};
+      return { t, m };
     };
-  }
-
-  return { buildDioramaRoom };
+    const a = mk(ovA), b = mk(ovB);
+    room.sceneA.add(a.m); room.sceneB.add(b.m);
+    room.overlay = { ovA, ovB, texA: a.t, texB: b.t };
+    room.markFound = function (d) {
+      drawFoundOverlay(ovA.getContext("2d"), W, H, d);
+      drawFoundOverlay(ovB.getContext("2d"), W, H, d);
+      a.t.needsUpdate = true; b.t.needsUpdate = true;
+    };
+    return room;
+  };
+  E.computeMasks = computeMasks;
+  E.drawFoundOverlay = drawFoundOverlay;
 })();
 
 ;
@@ -3475,19 +3059,20 @@ window.SGIntro = (function () {
     targetYaw: 0,
     pitch: 0,         // radians, clamped [-0.42, 0.42]
     targetPitch: 0,
-    fov: 46,
-    targetFov: 46,
-    dist: 14.2,
-    targetDist: 14.2,
-    startedAt: 0,
-    hintReadyAt: 0,
-    hintCooldownUntil: 0,
+    fov: 62,
+    targetFov: 62,
 
     // Active 3D hint beacon
     hintTargetId: null,
     hintUntil: 0,
     hintMeshA: null,
     hintMeshB: null,
+    startedAt: 0,
+    hintReadyAt: 0,
+    hintCooldownUntil: 0,
+    velYaw: 0,
+    velPitch: 0,
+    dragging: false,
 
     // Three.js objects
     renderer: null,
@@ -3545,7 +3130,7 @@ window.SGIntro = (function () {
               <h1 class="game-title" style="font-size:24px;margin:2px 0">SECOND GLANCE</h1>
               <div style="font-size:14px;font-weight:700;color:#fff">Celestial Rainforest</div>
               <div style="font-size:11px;color:var(--muted);margin-top:2px">
-                Orbit the diorama · 20 Differences · 7:00 Timer
+                Free 360° Panorama · 20 Exact Differences · 7:00 Timer
               </div>
               <div id="bestRecordLine" style="font-size:11px;color:var(--gold);margin-top:4px;font-weight:700"></div>
             </div>
@@ -3559,7 +3144,7 @@ window.SGIntro = (function () {
           </div>
 
           <div style="font-size:11px;color:var(--muted);line-height:1.45">
-            <strong>Controls:</strong> Drag to orbit around the diorama, pinch or use <code>+ / −</code> to zoom, and tap differences in <strong>either the Intended or Divergent scene</strong>. Single misses wobble gently with no time cost!
+            <strong>Controls:</strong> You stand in the middle of the painted forest. Drag to look all the way around, 360°, drag up or down to tilt a little, pinch or use <code>+ / −</code> to zoom, and tap differences in <strong>either the Intended or the Divergent scene</strong>. Single misses wobble gently with no time cost!
           </div>
 
           <div class="start-actions" style="display:flex;gap:8px;flex-wrap:wrap">
@@ -3613,13 +3198,6 @@ window.SGIntro = (function () {
             </div>
           </div>
 
-          <!-- 3-STATION SECTOR RADAR -->
-          <div class="game-top-row" style="justify-content:center">
-            <div class="hud-box" id="radarBar" style="gap:5px;padding:4px 8px">
-              <span style="font-size:10px;color:var(--muted);font-weight:800">ORBIT</span>
-              <span id="orbitReadout" style="font-size:11px;color:var(--gold);font-weight:800">Front</span>
-            </div>
-          </div>
         </div>
 
         <!-- DIRECTIONAL HINT ARROW -->
@@ -3639,13 +3217,11 @@ window.SGIntro = (function () {
         <!-- BOTTOM CONTROLS -->
         <div class="game-bottom-hud">
           <div class="controls-row">
-            <button class="ctrl-btn" id="btnPrevSt">◀ Rotate</button>
             <button class="ctrl-btn active" id="btnViewMode">Split A/B</button>
             <button class="ctrl-btn hidden" id="btnSwapAB">View: B</button>
             <button class="ctrl-btn peek hidden" id="btnPeekA">Hold Peek A</button>
             <button class="ctrl-btn" id="btnZoomOut">−</button>
             <button class="ctrl-btn" id="btnZoomIn">+</button>
-            <button class="ctrl-btn" id="btnNextSt">Rotate ▶</button>
           </div>
         </div>
       </div>
@@ -3714,7 +3290,7 @@ window.SGIntro = (function () {
   function ensureRenderer() {
     if (app.renderer) return;
     app.renderer = new THREE.WebGLRenderer({ canvas: el.canvas, antialias: true, powerPreference: "high-performance" });
-    app.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    app.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 3));
     app.renderer.setScissorTest(true);
     app.camera = new THREE.PerspectiveCamera(62, 1, 0.1, 60);
     app.markerTex = SGTextures.markerRingTex("#4ee8a8");
@@ -3771,33 +3347,18 @@ window.SGIntro = (function () {
     }
   }
 
-  // ===== TURNTABLE ORBIT CAMERA =====
-  const YAW_LIMIT = 1.35; // about ±77 degrees
-  const PITCH_MIN = 0.18;
-  const PITCH_MAX = 0.72;
-  const DIST_MIN = 8.5;
-  const DIST_MAX = 20;
-
-  function clampOrbit() {
-    app.targetYaw = Math.max(-YAW_LIMIT, Math.min(YAW_LIMIT, app.targetYaw));
-    app.targetPitch = Math.max(PITCH_MIN, Math.min(PITCH_MAX, app.targetPitch));
-    app.targetDist = Math.max(DIST_MIN, Math.min(DIST_MAX, app.targetDist));
+  // ===== FREE 360° LOOK (camera stands at the panorama center) =====
+  const PITCH_LIMIT = 0.42;
+  // Keep the view inside the painted cylinder so the poles never show as black bands.
+  function pitchLimit() {
+    const edge = Math.atan((SGPanoEngine.CYL_HEIGHT / 2) / SGPanoEngine.CYL_RADIUS);
+    const halfV = THREE.MathUtils.degToRad(app.fov || 62) / 2;
+    return Math.max(0.0, Math.min(PITCH_LIMIT, edge - halfV - 0.02));
   }
+  const FOV_MIN = 34;
+  const FOV_MAX = 74;
 
-  function goToStation(idx) {
-    // Repurposed rotate buttons: step the orbit left or right.
-    app.targetYaw += idx < 0 ? -0.45 : 0.45;
-    clampOrbit();
-    updateRadarUI();
-    if (app.foundHalos) app.foundHalos.forEach((h) => h.lookAt(app.camera.position));
-  }
-
-  function updateRadarUI() {
-    const elr = document.getElementById("orbitReadout");
-    if (!elr) return;
-    const deg = Math.round(app.yaw * 180 / Math.PI);
-    elr.textContent = Math.abs(deg) < 8 ? "Front" : (deg < 0 ? ("Left " + Math.abs(deg) + "°") : ("Right " + deg + "°"));
-  }
+  function updateRadarUI() {}
 
   function updateProgressUI(popYou, popOpp) {
     const total = app.room ? app.room.diffs.length : 20;
@@ -3820,95 +3381,27 @@ window.SGIntro = (function () {
     updateRadarUI();
   }
 
-  // ===== FOUND OUTLINE GLOW (BOTH VIEWS, ATTACHED TO THE OBJECT) =====
-  function outlineObject(obj, color) {
-    if (!obj) return [];
-    const made = [];
-    obj.traverse((o) => {
-      if (!o.isMesh || o.userData.isOutline || o.userData.isProxy) return;
-      const ol = new THREE.Mesh(
-        o.geometry,
-        new THREE.MeshBasicMaterial({ color: color, side: THREE.BackSide, transparent: true, opacity: 0.95, depthTest: true })
-      );
-      ol.userData.isOutline = true;
-      ol.scale.setScalar(1.22);
-      ol.raycast = function () {};
-      o.add(ol);
-      made.push(ol);
-    });
-    return made;
-  }
-
-  function ghostOutline(scene, center, radius, color) {
-    const g = new THREE.Mesh(
-      new THREE.SphereGeometry(Math.max(0.22, radius * 0.85), 14, 10),
-      new THREE.MeshBasicMaterial({ color: color, wireframe: true, transparent: true, opacity: 0.95 })
-    );
-    g.position.copy(center);
-    g.userData.isOutline = true;
-    g.raycast = function () {};
-    scene.add(g);
-    return g;
-  }
-
-  function outlineGhostCopy(scene, source, color) {
-    const copy = source.clone(true);
-    copy.visible = true;
-    copy.traverse((o) => {
-      o.visible = true;
-      if (!o.isMesh) return;
-      o.material = new THREE.MeshBasicMaterial({ color: color, side: THREE.BackSide, transparent: true, opacity: 0.95 });
-      o.scale.multiplyScalar(1.12);
-      o.userData.isOutline = true;
-      o.raycast = function () {};
-    });
-    // Place the copy in world space matching the source object.
-    source.updateMatrixWorld(true);
-    copy.position.setFromMatrixPosition(source.matrixWorld);
-    copy.quaternion.setFromRotationMatrix(source.matrixWorld);
-    copy.scale.setFromMatrixScale(source.matrixWorld);
-    scene.add(copy);
-    return copy;
-  }
-
+  // ===== FOUND OUTLINE (pixel mask overlay, identical in BOTH A & B) + sparkles =====
   function spawnFoundMarker(diff) {
-    const color = 0x4ee8a8;
-    const aVisible = diff.objA && diff.objA.visible !== false;
-    const bVisible = diff.objB && diff.objB.visible !== false;
-    if (aVisible) outlineObject(diff.objA, color);
-    else if (diff.objB) outlineGhostCopy(app.room.sceneA, diff.objB, color);
-    else ghostOutline(app.room.sceneA, diff.centerA, diff.radius, color);
-    if (bVisible) outlineObject(diff.objB, color);
-    else if (diff.objA) outlineGhostCopy(app.room.sceneB, diff.objA, color);
-    else ghostOutline(app.room.sceneB, diff.centerB, diff.radius, color);
-
-    function halo(scene, center, radius) {
-      const ring = new THREE.Mesh(
-        new THREE.TorusGeometry(Math.max(0.28, radius * 0.95), 0.035, 6, 28),
-        new THREE.MeshBasicMaterial({ color: 0x7dffc4, transparent: true, opacity: 0.95, depthTest: false })
-      );
-      ring.position.copy(center);
-      ring.userData.isOutline = true;
-      ring.raycast = function () {};
-      ring.lookAt(app.camera.position);
-      scene.add(ring);
-      app.foundHalos = app.foundHalos || [];
-      app.foundHalos.push(ring);
-    }
-    halo(app.room.sceneA, diff.centerA, diff.radius);
-    halo(app.room.sceneB, diff.centerB, diff.radius);
-
-    [ [app.room.sceneA, diff.centerA], [app.room.sceneB, diff.centerB] ].forEach(([scene, pos]) => {
-      for (let i = 0; i < 8; i++) {
-        const dot = new THREE.Mesh(
-          new THREE.SphereGeometry(0.045, 6, 6),
-          new THREE.MeshBasicMaterial({ color: i % 2 ? 0xfef08a : 0x5eead4, transparent: true, opacity: 1 })
-        );
-        dot.position.copy(pos);
-        const vel = new THREE.Vector3((Math.random() - 0.5) * 1.6, (Math.random() - 0.5) * 1.6, (Math.random() - 0.5) * 1.6);
-        scene.add(dot);
-        app.sparkles.push({ mesh: dot, scene, vel, life: 0.75 });
-      }
+    if (app.room.markFound) app.room.markFound(diff);
+    const spots = (diff.regions && diff.regions.length ? diff.regions : [null]);
+    const W = app.room.canvasA.width, H = app.room.canvasA.height;
+    spots.forEach((r) => {
+      const u = r ? (((r.cx / W) % 1) + 1) % 1 : diff.uB;
+      const v = r ? (r.cy + 0.5) / H : diff.vB;
+      const pos = SGPanoEngine.uvToWorld3D(u, v, 0.2);
+      [app.room.sceneA, app.room.sceneB].forEach((scene) => {
+        for (let i = 0; i < 8; i++) {
+          const dot = new THREE.Mesh(
+            new THREE.SphereGeometry(0.065, 6, 6),
+            new THREE.MeshBasicMaterial({ color: i % 2 ? 0xfef08a : 0x5eead4, transparent: true, opacity: 1 })
+          );
+          dot.position.copy(pos);
+          const vel = new THREE.Vector3((Math.random() - 0.5) * 2.4, (Math.random() - 0.5) * 2.4, (Math.random() - 0.5) * 2.4);
+          scene.add(dot);
+          app.sparkles.push({ mesh: dot, scene, vel, life: 0.75 });
+        }
+      });
     });
   }
 
@@ -3924,17 +3417,17 @@ window.SGIntro = (function () {
   function makeHintWave() {
     const g = new THREE.Group();
     const ring = new THREE.Mesh(
-      new THREE.TorusGeometry(0.55, 0.045, 8, 32),
+      new THREE.TorusGeometry(0.55, 0.045, 8, 40),
       new THREE.MeshBasicMaterial({ color: 0xfacc15, transparent: true, opacity: 0.95, depthTest: false })
     );
     const ring2 = new THREE.Mesh(
-      new THREE.TorusGeometry(0.9, 0.03, 8, 32),
+      new THREE.TorusGeometry(0.9, 0.03, 8, 40),
       new THREE.MeshBasicMaterial({ color: 0xfff3b0, transparent: true, opacity: 0.7, depthTest: false })
     );
     ring.raycast = function () {};
     ring2.raycast = function () {};
     g.add(ring, ring2);
-    g.userData.rings = [ring, ring2];
+    g.renderOrder = 10;
     return g;
   }
 
@@ -3967,9 +3460,9 @@ window.SGIntro = (function () {
     app.hintUntil = now + 9000;
 
     const mA = makeHintWave();
-    mA.position.copy(target.centerA);
+    mA.position.copy(target.posA);
     const mB = makeHintWave();
-    mB.position.copy(target.centerB);
+    mB.position.copy(target.posB);
     app.room.sceneA.add(mA);
     app.room.sceneB.add(mB);
     app.hintMeshA = mA;
@@ -4065,40 +3558,42 @@ window.SGIntro = (function () {
 
     app.camera.updateMatrixWorld();
     app.raycaster.setFromCamera(new THREE.Vector2(ndcX, ndcY), app.camera);
-    const scene = tappedA ? app.room.sceneA : app.room.sceneB;
-    const hits = app.raycaster.intersectObjects(scene.children, true).filter((h) => {
-      const o = h.object;
-      if (!o.visible || o.userData.isOutline) return false;
-      // ignore objects hidden by an invisible parent (removed differences)
-      let p = o.parent;
-      while (p) { if (p.visible === false) return false; p = p.parent; }
-      return true;
-    });
-    // Keep only hits that belong to a difference, but a closer solid object occludes it.
-    const firstSolid = hits.find((h) => !h.object.userData.isProxy);
-    const diffHits = hits.filter((h) => typeof h.object.userData.diffId === "number");
-    const usable = diffHits.filter((h) => !firstSolid || h.distance <= firstSolid.distance + 0.12);
-    // Prefer the difference whose center is closest to the tap ray, so a large proxy cannot steal a neighbor.
-    const ray = app.raycaster.ray;
-    usable.sort((h1, h2) => {
-      const id1 = h1.object.userData.diffId, id2 = h2.object.userData.diffId;
-      const d1 = app.room.diffs[id1], d2 = app.room.diffs[id2];
-      const c1 = tappedA ? d1.centerA : d1.centerB;
-      const c2 = tappedA ? d2.centerA : d2.centerB;
-      const p1 = ray.distanceToPoint(c1);
-      const p2 = ray.distanceToPoint(c2);
-      return p1 - p2;
+    // Camera stands at the cylinder axis: convert the tap ray into panorama (u, v).
+    const dir = app.raycaster.ray.direction;
+    const horiz = Math.hypot(dir.x, dir.z);
+    if (horiz < 1e-6) { handleMiss(clientX, clientY); return; }
+    const Rc = SGPanoEngine.CYL_RADIUS;
+    const tHit = Rc / horiz;
+    const py = dir.y * tHit;
+    let u = Math.atan2(-dir.x, dir.z) / (Math.PI * 2);
+    u = ((u % 1) + 1) % 1;
+    const v = 0.5 - py / SGPanoEngine.CYL_HEIGHT;
+    const PW = app.room.canvasA.width, PH = app.room.canvasA.height;
+    const px = u * PW, pyx = v * PH;
+
+    let best = null;
+    app.room.diffs.forEach((d) => {
+      (d.regions || []).forEach((r) => {
+        const padX = 14, padY = 14;
+        let dx = px - r.cx;
+        if (dx > PW / 2) dx -= PW;
+        if (dx < -PW / 2) dx += PW;
+        const dy = pyx - (r.cy + 0.5);
+        const hw = (r.maxX - r.minX + 1) / 2 + padX;
+        const hh = (r.maxY - r.minY + 1) / 2 + padY;
+        // slightly dilated bounding region, with a minimum touch size for tiny changes
+        const minHalf = 26;
+        const ex = Math.abs(dx) / Math.max(hw, minHalf);
+        const ey = Math.abs(dy) / Math.max(hh, minHalf);
+        if (ex <= 1 && ey <= 1) {
+          const score = Math.hypot(dx / Math.max(hw, minHalf), dy / Math.max(hh, minHalf)) + (app.foundIds.has(d.id) ? 10 : 0);
+          if (!best || score < best.score) best = { d, score };
+        }
+      });
     });
 
-    if (hits.length > 0) {
-      // Prefer an unfound difference when hit spheres overlap, so a found marker cannot block its neighbor
-      const unfoundHit = usable.find((h) => !app.foundIds.has(h.object.userData.diffId));
-      const chosen = unfoundHit || usable[0];
-      if (!chosen) {
-        handleMiss(clientX, clientY);
-        return;
-      }
-      const hitDiffId = chosen.object.userData.diffId;
+    if (best) {
+      const hitDiffId = best.d.id;
       if (!app.foundIds.has(hitDiffId)) {
         app.foundIds.add(hitDiffId);
         app.playerFindTimes.push(Math.round(app.elapsedSec));
@@ -4109,15 +3604,11 @@ window.SGIntro = (function () {
         showToast("✓ " + diff.name, 1400);
         updateProgressUI(true, false);
         if (app.oppSession) app.oppSession.reportPlayerFind(app.foundIds.size);
-
-        if (app.foundIds.size >= app.room.diffs.length) {
-          finishRun(true);
-        }
-        return;
-      } else {
-        showToast("Already found!", 800);
+        if (app.foundIds.size >= app.room.diffs.length) finishRun(true);
         return;
       }
+      showToast("Already found!", 800);
+      return;
     }
 
     handleMiss(clientX, clientY);
@@ -4271,17 +3762,14 @@ window.SGIntro = (function () {
     app.recentMissTimes = [];
     app.spamLockUntil = 0;
     app.ended = false;
-    app.fov = 46; app.targetFov = 46;
-    app.pitch = 0.42; app.targetPitch = 0.42;
-    app.dist = 14.2; app.targetDist = 14.2;
+    app.fov = 62; app.targetFov = 62;
+    app.pitch = 0; app.targetPitch = 0;
     app.sparkles = [];
 
     if (app.room && app.room.dispose) app.room.dispose();
 
-    app.room = SGDiorama.buildDioramaRoom();
-    app.startedAt = performance.now();
-    app.hintReadyAt = app.startedAt + 30000;
-    app.hintCooldownUntil = 0;
+    const pickedKeys = SGLevels.pickCandidates("forest", VIRGO_L1.seed, VIRGO_L1.diffCount, { maxSubtlety: 4, sneakyCount: 1 });
+    app.room = await SGPanoEngine.buildPanoramaRoom("forest", pickedKeys, VIRGO_L1.variantIdx, VIRGO_L1.subtlety);
 
     el.startScreen.classList.add("hidden");
     el.gameScreen.classList.remove("hidden");
@@ -4294,8 +3782,14 @@ window.SGIntro = (function () {
     el.youFog.classList.add("hidden");
     el.oppFog.classList.add("hidden");
 
-    app.yaw = 0;
-    app.targetYaw = 0;
+    app.camPos.set(0, 0, 0);
+    app.yaw = uToYaw(0.17);
+    app.targetYaw = app.yaw;
+    app.velYaw = 0;
+    app.velPitch = 0;
+    app.startedAt = performance.now();
+    app.hintReadyAt = app.startedAt + 30000;
+    app.hintCooldownUntil = 0;
 
     resizeRenderer();
     updateProgressUI(false, false);
@@ -4325,20 +3819,32 @@ window.SGIntro = (function () {
     app.lastFrameTime = now;
     const t = now * 0.001;
 
-    app.yaw += (app.targetYaw - app.yaw) * Math.min(1, dt * 10);
-    app.pitch += (app.targetPitch - app.pitch) * Math.min(1, dt * 10);
-    app.dist += (app.targetDist - app.dist) * Math.min(1, dt * 10);
+    if (!app.dragging && (Math.abs(app.velYaw) > 0.0005 || Math.abs(app.velPitch) > 0.0005)) {
+      app.targetYaw += app.velYaw * dt;
+      app.targetPitch = Math.max(-pitchLimit(), Math.min(pitchLimit(), app.targetPitch + app.velPitch * dt));
+      const decay = Math.exp(-dt * 3.2);
+      app.velYaw *= decay;
+      app.velPitch *= decay;
+    }
+    app.yaw += (app.targetYaw - app.yaw) * Math.min(1, dt * 14);
+    app.pitch += (app.targetPitch - app.pitch) * Math.min(1, dt * 14);
+    if (Math.abs(app.yaw) > Math.PI * 4) {
+      const k = Math.round(app.yaw / (Math.PI * 2)) * Math.PI * 2;
+      app.yaw -= k; app.targetYaw -= k;
+    }
+    app.fov += (app.targetFov - app.fov) * Math.min(1, dt * 10);
+    const pl = pitchLimit();
+    app.targetPitch = Math.max(-pl, Math.min(pl, app.targetPitch));
+    app.pitch = Math.max(-pl, Math.min(pl, app.pitch));
 
-    const cp = Math.cos(app.pitch);
-    app.camera.position.set(
-      Math.sin(app.yaw) * app.dist * cp,
-      Math.sin(app.pitch) * app.dist + 0.6,
-      Math.cos(app.yaw) * app.dist * cp
-    );
-    app.camera.fov = 46;
-    app.camera.lookAt(0, 0.7, 0);
-    app.camera.updateMatrixWorld();
-    updateRadarUI();
+    app.camera.position.copy(app.camPos);
+    app.camera.fov = app.fov;
+    const lookX = -Math.sin(app.yaw) * Math.cos(app.pitch);
+    const lookY = Math.sin(app.pitch);
+    const lookZ = Math.cos(app.yaw) * Math.cos(app.pitch);
+    app.camera.lookAt(app.camPos.x + lookX * 5, app.camPos.y + lookY * 5, app.camPos.z + lookZ * 5);
+
+    app.room.anims.forEach((fn) => fn(t));
 
     for (let i = app.sparkles.length - 1; i >= 0; i--) {
       const s = app.sparkles[i];
@@ -4356,17 +3862,20 @@ window.SGIntro = (function () {
         clearHintBeacon();
       } else {
         const pulse = 1.0 + (Math.sin(t * 6) * 0.5 + 0.5) * 0.85;
-        if (app.hintMeshA) {
-          app.hintMeshA.scale.setScalar(pulse);
-          app.hintMeshA.lookAt(app.camera.position);
-        }
-        if (app.hintMeshB) {
-          app.hintMeshB.scale.setScalar(pulse);
-          app.hintMeshB.lookAt(app.camera.position);
-        }
-        el.hintArrow.classList.add("hidden");
-        if (false) {
-          const diff = app.room.diffs[app.hintTargetId];
+        if (app.hintMeshA) { app.hintMeshA.scale.setScalar(pulse); app.hintMeshA.lookAt(app.camera.position); }
+        if (app.hintMeshB) { app.hintMeshB.scale.setScalar(pulse); app.hintMeshB.lookAt(app.camera.position); }
+        const diff = app.room.diffs[app.hintTargetId];
+        if (diff) {
+          const targetYaw = uToYaw(diff.uB);
+          const ang = normalizeAngle(targetYaw - app.yaw);
+          if (Math.abs(ang) > 0.42) {
+            el.hintArrow.classList.remove("hidden");
+            el.hintArrow.classList.toggle("left", ang < 0);
+            el.hintArrow.classList.toggle("right", ang >= 0);
+            el.hintArrow.textContent = ang < 0 ? "◀ Look Left" : "Look Right ▶";
+          } else {
+            el.hintArrow.classList.add("hidden");
+          }
         }
       }
     }
@@ -4418,12 +3927,17 @@ window.SGIntro = (function () {
     el.canvas.setPointerCapture(e.pointerId);
     activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (activePointers.size === 1) {
-      dragStart = { x: e.clientX, y: e.clientY, lastX: e.clientX, lastY: e.clientY };
+      dragStart = { x: e.clientX, y: e.clientY, lastX: e.clientX, lastY: e.clientY, t: performance.now() };
       movedDist = 0;
+      app.dragging = true;
+      app.velYaw = 0;
+      app.velPitch = 0;
+      app.targetYaw = app.yaw;
+      app.targetPitch = app.pitch;
     } else if (activePointers.size === 2) {
       const pts = Array.from(activePointers.values());
       pinchStartDist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
-      pinchStartFov = app.targetDist;
+      pinchStartFov = app.targetFov;
       movedDist = 999;
     }
   });
@@ -4434,8 +3948,7 @@ window.SGIntro = (function () {
     if (activePointers.size === 2 && pinchStartDist > 10) {
       const pts = Array.from(activePointers.values());
       const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
-      app.targetDist = pinchStartFov * (pinchStartDist / Math.max(10, dist));
-      clampOrbit();
+      app.targetFov = Math.max(FOV_MIN, Math.min(FOV_MAX, pinchStartFov * (pinchStartDist / Math.max(10, dist))));
       return;
     }
     if (activePointers.size === 1 && dragStart) {
@@ -4444,9 +3957,19 @@ window.SGIntro = (function () {
       dragStart.lastX = e.clientX;
       dragStart.lastY = e.clientY;
       movedDist += Math.hypot(dx, dy);
-      app.targetYaw -= dx * 0.0062;
-      app.targetPitch += dy * 0.0042;
-      clampOrbit();
+      const k = (app.fov / 62);
+      const dYaw = -dx * 0.0046 * k;
+      const dPitch = dy * 0.0038 * k;
+      app.targetYaw += dYaw;
+      app.yaw += dYaw;
+      const np = Math.max(-pitchLimit(), Math.min(pitchLimit(), app.targetPitch + dPitch));
+      app.pitch += (np - app.targetPitch);
+      app.targetPitch = np;
+      const nowT = performance.now();
+      const dts = Math.max(8, nowT - dragStart.t) / 1000;
+      app.velYaw = app.velYaw * 0.6 + (dYaw / dts) * 0.4;
+      app.velPitch = app.velPitch * 0.6 + (dPitch / dts) * 0.4;
+      dragStart.t = nowT;
     }
   });
 
@@ -4455,6 +3978,11 @@ window.SGIntro = (function () {
     activePointers.delete(e.pointerId);
     if (activePointers.size === 0) {
       dragStart = null;
+      app.dragging = false;
+      app.velYaw = Math.max(-4, Math.min(4, app.velYaw));
+      app.velPitch = Math.max(-2, Math.min(2, app.velPitch));
+      if (wasSingleTap) { app.velYaw = 0; app.velPitch = 0; }
+
       if (wasSingleTap) handleTap(e.clientX, e.clientY);
     }
   }
@@ -4462,8 +3990,7 @@ window.SGIntro = (function () {
   el.canvas.addEventListener("pointercancel", onPointerEnd);
   el.canvas.addEventListener("wheel", (e) => {
     e.preventDefault();
-    app.targetDist += e.deltaY * 0.012;
-    clampOrbit();
+    app.targetFov = Math.max(FOV_MIN, Math.min(FOV_MAX, app.targetFov + e.deltaY * 0.03));
   }, { passive: false });
 
   document.getElementById("btnStartSolo").onclick = () => { SGAudio.tap(); startLevel("solo"); };
@@ -4487,9 +4014,6 @@ window.SGIntro = (function () {
   el.btnMusic.onclick = () => { SGAudio.toggleMusic(); refreshStartStats(); };
   el.btnSfx.onclick = () => { SGAudio.toggleSfx(); refreshStartStats(); };
 
-  document.getElementById("btnPrevSt").onclick = () => { SGAudio.swap(); goToStation(app.stationIdx - 1); };
-  document.getElementById("btnNextSt").onclick = () => { SGAudio.swap(); goToStation(app.stationIdx + 1); };
-
 
   el.btnViewMode.onclick = () => {
     SGAudio.swap();
@@ -4507,35 +4031,42 @@ window.SGIntro = (function () {
   el.btnPeekA.addEventListener("pointercancel", endPeek);
   el.btnPeekA.addEventListener("pointerleave", endPeek);
 
-  document.getElementById("btnZoomIn").onclick = () => { app.targetDist -= 2.2; clampOrbit(); };
-  document.getElementById("btnZoomOut").onclick = () => { app.targetDist += 2.2; clampOrbit(); };
+  document.getElementById("btnZoomIn").onclick = () => { app.targetFov = Math.max(FOV_MIN, app.targetFov - 8); };
+  document.getElementById("btnZoomOut").onclick = () => { app.targetFov = Math.min(FOV_MAX, app.targetFov + 8); };
 
   window.__SG_TEST__ = {
     getState: () => ({
       mode: app.mode, viewMode: app.viewMode, singleSide: app.singleSide,
       playing: app.playing, ended: app.ended, stationIdx: app.stationIdx,
-      yaw: app.yaw, pitch: app.pitch, dist: app.dist, fov: app.fov, timerSec: app.timerSec,
+      yaw: app.yaw, fov: app.fov, timerSec: app.timerSec,
       foundCount: app.foundIds.size, totalDiffs: app.room ? app.room.diffs.length : 0,
       oppFound: app.oppFound, misses: app.misses, hintsLeft: app.hintsLeft,
       spamLocked: performance.now() < app.spamLockUntil, bestStars: save.bestStars
     }),
-    setOrbit(yaw, pitch, dist) {
+    setView(yaw, pitch, fov) {
+      app.velYaw = 0; app.velPitch = 0;
       app.yaw = app.targetYaw = yaw;
-      app.pitch = app.targetPitch = pitch == null ? app.pitch : pitch;
-      app.dist = app.targetDist = dist == null ? app.dist : dist;
-      clampOrbit();
-      app.yaw = app.targetYaw; app.pitch = app.targetPitch; app.dist = app.targetDist;
+      if (pitch != null) app.pitch = app.targetPitch = Math.max(-pitchLimit(), Math.min(pitchLimit(), pitch));
+      if (fov != null) app.fov = app.targetFov = fov;
+      app.camPos.set(0, 0, 0);
     },
     unlockHint() { app.hintReadyAt = 0; app.hintCooldownUntil = 0; },
     diffInfo() {
+      const W = app.room.canvasA.width, H = app.room.canvasA.height;
       return app.room.diffs.map((d) => ({
-        id: d.id, name: d.name, kind: d.kind, tiny: d.tiny,
-        a: d.centerA.toArray(), b: d.centerB.toArray(), radius: d.radius
+        id: d.id, name: d.name, type: d.type,
+        uA: d.uA, vA: d.vA, uB: d.uB, vB: d.vB,
+        regions: (d.regions || []).map((r) => ({
+          u: (((r.cx / W) % 1) + 1) % 1, v: (r.cy + 0.5) / H,
+          w: r.maxX - r.minX + 1, h: r.maxY - r.minY + 1,
+          minX: r.minX, maxX: r.maxX, minY: r.minY, maxY: r.maxY, gu: (((r.gx / W) % 1) + 1) % 1, gv: (r.gy + 0.5) / H, count: r.count
+        })),
+        maskCount: (d.maskPixels || []).length
       }));
     },
-    projectDiff(diffId, side) {
-      const d = app.room.diffs[diffId];
-      const pos = (side === "A" ? d.centerA : d.centerB).clone();
+    // Project a panorama (u,v) into client coordinates of side A or B.
+    projectUV(u, v, side) {
+      const pos = SGPanoEngine.uvToWorld3D(u, v, 0.0);
       const rect = el.viewportWrap.getBoundingClientRect();
       const W = rect.width, H = rect.height;
       const port = isPortrait();
@@ -4544,27 +4075,30 @@ window.SGIntro = (function () {
       app.camera.aspect = vpW / Math.max(1, vpH);
       app.camera.updateProjectionMatrix();
       app.camera.updateMatrixWorld();
-      const p = pos.project(app.camera);
+      const camDir = new THREE.Vector3();
+      app.camera.getWorldDirection(camDir);
+      const facing = camDir.dot(pos.clone().normalize());
+      const p = pos.clone().project(app.camera);
       let cx, cy;
       const useA = side === "A";
       if (app.viewMode === "split") {
         if (port) {
           cx = rect.left + ((p.x + 1) / 2) * W;
-          cy = useA
-            ? rect.top + ((1 - p.y) / 2) * (H / 2)
-            : rect.top + H / 2 + ((1 - p.y) / 2) * (H / 2);
+          cy = useA ? rect.top + ((1 - p.y) / 2) * (H / 2) : rect.top + H / 2 + ((1 - p.y) / 2) * (H / 2);
         } else {
-          cx = useA
-            ? rect.left + ((p.x + 1) / 2) * (W / 2)
-            : rect.left + W / 2 + ((p.x + 1) / 2) * (W / 2);
+          cx = useA ? rect.left + ((p.x + 1) / 2) * (W / 2) : rect.left + W / 2 + ((p.x + 1) / 2) * (W / 2);
           cy = rect.top + ((1 - p.y) / 2) * H;
         }
       } else {
         cx = rect.left + ((p.x + 1) / 2) * W;
         cy = rect.top + ((1 - p.y) / 2) * H;
       }
-      return { x: cx, y: cy, name: d.name, z: p.z };
+      const lx = useA ? rect.left : (app.viewMode === "split" && !port ? rect.left + W / 2 : rect.left);
+      const ly = !useA && app.viewMode === "split" && port ? rect.top + H / 2 : rect.top;
+      const inside = facing > 0 && cx >= lx && cx <= lx + vpW && cy >= ly && cy <= ly + vpH;
+      return { x: cx, y: cy, inside, facing };
     },
+    canvases() { return app.room ? [app.room.canvasA.toDataURL(), app.room.canvasB.toDataURL(), app.room.overlay ? app.room.overlay.ovA.toDataURL() : null, app.room.overlay ? app.room.overlay.ovB.toDataURL() : null] : null; },
     triggerTapAt(x, y) { handleTap(x, y); }
   };
 
@@ -4573,6 +4107,7 @@ window.SGIntro = (function () {
     window.SGIntro.play("virgo", () => {});
   }
 })();
+
 
 </script>
 </body>
