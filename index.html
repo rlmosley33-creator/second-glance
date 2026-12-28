@@ -421,6 +421,15 @@ html, body {
   .hint-arrow { top: 34%; }
 }
 
+.found-label {
+  position: absolute; z-index: 16; pointer-events: none;
+  background: rgba(10,14,28,0.92); border: 1px solid var(--gold); color: #fff;
+  padding: 6px 12px; border-radius: 14px; font-size: 13px; font-weight: 700;
+  opacity: 0; transition: opacity 0.18s; white-space: nowrap;
+  transform: translate(-50%, -50%);
+}
+.found-label.show { opacity: 1; }
+
 </style>
 </head>
 <body>
@@ -1550,7 +1559,6 @@ window.SGPanoEngine = (function () {
       if (typeof c.subtlety !== "number") {
         c.subtlety = c.type === "mirror" ? 4 : (c.type === "color" ? 3 : (c.type === "scale" ? 3 : (idx % 3 === 0 ? 1 : 2)));
       }
-      if (typeof c.station !== "number") c.station = Math.min(2, Math.floor(c.u * 3));
       return c;
     });
 
@@ -1586,7 +1594,7 @@ window.SGPanoEngine = (function () {
       const labelList = names[t];
       const label = labelList[base.length % labelList.length];
       const subtlety = (base.length % 9 === 0) ? 5 : ((base.length % 5 === 0) ? 4 : (1 + (base.length % 3)));
-      const item = { key, type: t, name: label, u, v, station: st, subtlety, hitRadius: 1.15 };
+      const item = { key, type: t, name: label, u, v, subtlety, hitRadius: 1.15 };
 
       if (t === "color") {
         item.rx = subtlety >= 4 ? 0.028 : 0.038;
@@ -1625,11 +1633,6 @@ window.SGPanoEngine = (function () {
     }
 
     def.candidates = base;
-    def.stations = def.stations || [
-      { id: 0, name: "Station 1 · West Vista",  uCenter: 0.17, railT: 0.0 },
-      { id: 1, name: "Station 2 · Heart Grove", uCenter: 0.50, railT: 0.5 },
-      { id: 2, name: "Station 3 · East Glade",  uCenter: 0.83, railT: 1.0 }
-    ];
     worlds[id] = def;
   }
 
@@ -2075,7 +2078,9 @@ window.SGPanoEngine = (function () {
           uA, vA, uB, vB,
           posA,
           posB,
-          radius: cand.hitRadius || 1.25
+          radius: cand.hitRadius || 1.25,
+          cand,
+          scaleMultUsed: 1 + ((cand.scaleMult || 1.65) - 1) * Math.max(0.55, 1 - sub * 0.4)
         });
       }
     });
@@ -2139,6 +2144,7 @@ window.SGPanoEngine = (function () {
     return {
       canvasA,
       canvasB,
+      sprites,
       canvasB,
       cylGeo,
       meta: world.meta,
@@ -2169,13 +2175,128 @@ window.SGPanoEngine = (function () {
   };
 })();
 
-// ===== HYBRID: pixel-accurate difference masks (A vs B) =====
+// ===== OUTLINE: sky extension + exact silhouette outlines =====
 (function () {
   const E = window.SGPanoEngine;
   const origBuild = E.buildPanoramaRoom;
+  const BASE_H = 1024;
+  const PAD_TOP = 1100;
+  const R_CYL = E.CYL_RADIUS;
 
   function wrapDu(a, b) { let d = a - b; if (d > 0.5) d -= 1; if (d < -0.5) d += 1; return d; }
 
+  // ---------- sky extension ----------
+  function mulberry(seed) {
+    let a = seed >>> 0;
+    return function () {
+      a |= 0; a = (a + 0x6D2B79F5) | 0;
+      let t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+  function periodicNoise(W, H, scale, seed) {
+    const gw = Math.max(2, Math.round(W / scale));
+    const gh = Math.max(2, Math.round(H / scale));
+    const rnd = mulberry(seed);
+    const g = new Float32Array((gh + 1) * (gw + 1));
+    for (let i = 0; i < g.length; i++) g[i] = rnd();
+    for (let y = 0; y <= gh; y++) g[y * (gw + 1) + gw] = g[y * (gw + 1)];
+    const c = document.createElement("canvas");
+    c.width = gw + 1; c.height = gh + 1;
+    const cx = c.getContext("2d");
+    const img = cx.createImageData(gw + 1, gh + 1);
+    for (let i = 0; i < g.length; i++) { const v = Math.round(g[i] * 255); img.data[i * 4] = v; img.data[i * 4 + 1] = v; img.data[i * 4 + 2] = v; img.data[i * 4 + 3] = 255; }
+    cx.putImageData(img, 0, 0);
+    const o = document.createElement("canvas");
+    o.width = W; o.height = H;
+    const ox = o.getContext("2d");
+    ox.imageSmoothingEnabled = true;
+    ox.imageSmoothingQuality = "high";
+    ox.drawImage(c, 0, 0, W, H);
+    const d = ox.getImageData(0, 0, W, H).data;
+    const out = new Float32Array(W * H);
+    for (let i = 0; i < W * H; i++) out[i] = d[i * 4] / 255;
+    return out;
+  }
+  function extendSky(src) {
+    const W = src.width, H = src.height;
+    const sd = src.getContext("2d").getImageData(0, 0, W, H).data;
+    const out = document.createElement("canvas");
+    out.width = W; out.height = H + PAD_TOP;
+    const ox = out.getContext("2d");
+    const img = ox.createImageData(W, H + PAD_TOP);
+    const o = img.data;
+    // copy painting below the sky band
+    o.set(sd, PAD_TOP * W * 4);
+    // edge colour per column: mean of the top 14 rows, strongly blurred around the wrap
+    const edge = new Float32Array(W * 3);
+    for (let x = 0; x < W; x++) {
+      for (let y = 0; y < 14; y++) {
+        const p = (y * W + x) * 4;
+        edge[x * 3] += sd[p] / 14; edge[x * 3 + 1] += sd[p + 1] / 14; edge[x * 3 + 2] += sd[p + 2] / 14;
+      }
+    }
+    const K = 200;
+    const blur = new Float32Array(W * 3);
+    const wts = new Float32Array(2 * K + 1);
+    let ws = 0;
+    for (let k = -K; k <= K; k++) { const w = 0.5 + 0.5 * Math.cos((k / (K + 1)) * Math.PI); wts[k + K] = w; ws += w; }
+    for (let x = 0; x < W; x++) {
+      let r = 0, g = 0, b = 0;
+      for (let k = -K; k <= K; k++) {
+        const xx = ((x + k) % W + W) % W;
+        const w = wts[k + K];
+        r += edge[xx * 3] * w; g += edge[xx * 3 + 1] * w; b += edge[xx * 3 + 2] * w;
+      }
+      blur[x * 3] = r / ws; blur[x * 3 + 1] = g / ws; blur[x * 3 + 2] = b / ws;
+    }
+    const n1 = periodicNoise(W, PAD_TOP, 520, 11);
+    const n2 = periodicNoise(W, PAD_TOP, 240, 23);
+    const n3 = periodicNoise(W, PAD_TOP, 110, 37);
+    const FADE = 260;
+    for (let y = 0; y < PAD_TOP; y++) {
+      const dist = PAD_TOP - y;
+      let s = Math.min(1, dist / FADE); s = s * s * (3 - 2 * s);
+      for (let x = 0; x < W; x++) {
+        const i = y * W + x;
+        const neb = 0.5 * n1[i] + 0.3 * n2[i] + 0.2 * n3[i];
+        const wgt = 0.75 * neb;
+        const tr = 55 + 110 * n2[i], tg = 25 + 55 * n3[i], tb = 95 + 130 * n1[i];
+        const br = 8 * (1 - wgt) + tr * wgt;
+        const bg = 8 * (1 - wgt) + tg * wgt;
+        const bb = 30 * (1 - wgt) + tb * wgt;
+        const p = i * 4;
+        o[p] = blur[x * 3] * (1 - s) + br * s;
+        o[p + 1] = blur[x * 3 + 1] * (1 - s) + bg * s;
+        o[p + 2] = blur[x * 3 + 2] * (1 - s) + bb * s;
+        o[p + 3] = 255;
+      }
+    }
+    const rnd = mulberry(99);
+    for (let n = 0; n < 3200; n++) {
+      const x = Math.floor(rnd() * W);
+      const y = Math.floor(rnd() * (PAD_TOP - 6));
+      const dist = PAD_TOP - y;
+      const t = Math.min(1, dist / FADE);
+      if (rnd() > 0.15 + 0.85 * t) continue;
+      const b = 150 + rnd() * 105;
+      const a = (0.45 + 0.55 * t) * (0.6 + rnd() * 0.4);
+      const put = (xx, yy, aa) => {
+        if (yy < 0 || yy >= PAD_TOP) return;
+        const p = (yy * W + ((xx % W) + W) % W) * 4;
+        o[p] = o[p] * (1 - aa) + b * aa;
+        o[p + 1] = o[p + 1] * (1 - aa) + b * aa;
+        o[p + 2] = o[p + 2] * (1 - aa) + Math.min(255, b + 15) * aa;
+      };
+      put(x, y, a);
+      if (rnd() < 0.12) { put(x + 1, y, a * 0.45); put(x - 1, y, a * 0.45); put(x, y + 1, a * 0.45); put(x, y - 1, a * 0.45); }
+    }
+    ox.putImageData(img, 0, 0);
+    return out;
+  }
+
+  // ---------- masks ----------
   function computeMasks(canvasA, canvasB, diffs) {
     const W = canvasA.width, H = canvasA.height;
     const A = canvasA.getContext("2d").getImageData(0, 0, W, H).data;
@@ -2186,7 +2307,6 @@ window.SGPanoEngine = (function () {
       const d = Math.max(Math.abs(A[p] - B[p]), Math.abs(A[p + 1] - B[p + 1]), Math.abs(A[p + 2] - B[p + 2]));
       if (d > 10) changed[i] = 1;
     }
-    // Connected components of changed pixels, joining gaps up to 2 px (and across the wrap seam).
     const label = new Int32Array(N).fill(-1);
     const comps = [];
     const stack = new Int32Array(N);
@@ -2213,10 +2333,8 @@ window.SGPanoEngine = (function () {
     const anchors = diffs.map((d) => d.type === "move" ? [[d.uA, d.vA], [d.uB, d.vB]] : [[d.uA, d.vA]]);
     const owned = diffs.map(() => []);
     comps.forEach((pix) => {
-      if (pix.length < 40) return; // specks / compression noise
-      let sx = 0, sy = 0;
-      // circular mean for x
-      let sc = 0, ss = 0;
+      if (pix.length < 40) return;
+      let sc = 0, ss = 0, sy = 0;
       pix.forEach((i) => { const x = i % W; const a = (x / W) * Math.PI * 2; sc += Math.cos(a); ss += Math.sin(a); sy += (i - x) / W; });
       let cu = Math.atan2(ss, sc) / (Math.PI * 2); cu = ((cu % 1) + 1) % 1;
       const cv = (sy / pix.length + 0.5) / H;
@@ -2226,12 +2344,9 @@ window.SGPanoEngine = (function () {
         if (dd < bd) { bd = dd; best = k; }
       }
       if (best < 0 || bd >= 0.32) return;
-      // Objects whose soft halos touch form one component. If this component covers
-      // two or more different authored anchors, split its pixels by nearest anchor.
       const ids = new Set();
-      let minX = 1e9, maxX = -1e9, minY = 1e9, maxY = -1e9;
-      pix.forEach((i) => { const x = i % W, y = (i - x) / W; minX = Math.min(minX, x); maxX = Math.max(maxX, x); minY = Math.min(minY, y); maxY = Math.max(maxY, y); });
-      // seam-aware x extent: use unwrapped x relative to centroid
+      let minY = 1e9, maxY = -1e9;
+      pix.forEach((i) => { const x = i % W, y = (i - x) / W; minY = Math.min(minY, y); maxY = Math.max(maxY, y); });
       let umin = 1e9, umax = -1e9;
       pix.forEach((i) => { const x = i % W; const xu = wrapDu((x + 0.5) / W, cu) * W; umin = Math.min(umin, xu); umax = Math.max(umax, xu); });
       for (let k = 0; k < diffs.length; k++) for (const [au, av] of anchors[k]) {
@@ -2289,115 +2404,394 @@ window.SGPanoEngine = (function () {
       d.regions = groups.filter((g) => g.length).map(regionFrom);
       const all = pix.length ? regionFrom(pix) : { cx: d.uA * W, cy: d.vA * H, minX: d.uA * W - 20, maxX: d.uA * W + 20, minY: d.vA * H - 20, maxY: d.vA * H + 20, count: 0 };
       d.maskAll = all;
-      d.hotU = ((all.cx / W) % 1 + 1) % 1;
-      d.hotV = (all.cy + 0.5) / H;
     });
     return { W, H };
   }
 
-  // Build outline + ring overlay canvases for found differences.
-  function drawFoundOverlay(ctx, W, H, d, color) {
-    const mask = new Uint8Array(W * H);
-    d.maskPixels.forEach(([x, y]) => {
-      const xx = ((Math.round(x) % W) + W) % W;
-      mask[y * W + xx] = 1;
-    });
-    // close small gaps
-    const dil = new Uint8Array(W * H);
-    const R = 3;
-    d.maskPixels.forEach(([x, y]) => {
-      const xx0 = Math.round(x);
-      for (let dy = -R; dy <= R; dy++) for (let dx = -R; dx <= R; dx++) {
-        if (dx * dx + dy * dy > R * R) continue;
-        const yy = y + dy; if (yy < 0 || yy >= H) continue;
-        const xx = ((xx0 + dx) % W + W) % W;
-        dil[yy * W + xx] = 1;
+  // local binary morphology helpers on a crop (no wrap; crops are unwrapped)
+  function dilate(m, w, h, r) {
+    const tmp = new Uint8Array(w * h), out = new Uint8Array(w * h);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      let v = 0;
+      for (let k = -r; k <= r && !v; k++) { const xx = x + k; if (xx >= 0 && xx < w && m[y * w + xx]) v = 1; }
+      tmp[y * w + x] = v;
+    }
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      let v = 0;
+      for (let k = -r; k <= r && !v; k++) { const yy = y + k; if (yy >= 0 && yy < h && tmp[yy * w + x]) v = 1; }
+      out[y * w + x] = v;
+    }
+    return out;
+  }
+  function erode(m, w, h, r) {
+    const inv = new Uint8Array(w * h);
+    for (let i = 0; i < w * h; i++) inv[i] = m[i] ? 0 : 1;
+    // outside crop counts as outside
+    const dd = dilate(inv, w, h, r);
+    const out = new Uint8Array(w * h);
+    for (let i = 0; i < w * h; i++) out[i] = dd[i] ? 0 : 1;
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      if (x < r || y < r || x >= w - r || y >= h - r) out[y * w + x] = 0;
+    }
+    return out;
+  }
+  function fillHoles(m, w, h) {
+    const outside = new Uint8Array(w * h);
+    const st = [];
+    const push = (x, y) => { const i = y * w + x; if (!m[i] && !outside[i]) { outside[i] = 1; st.push(i); } };
+    for (let x = 0; x < w; x++) { push(x, 0); push(x, h - 1); }
+    for (let y = 0; y < h; y++) { push(0, y); push(w - 1, y); }
+    while (st.length) {
+      const i = st.pop(); const x = i % w, y = (i - x) / w;
+      if (x > 0) push(x - 1, y); if (x < w - 1) push(x + 1, y);
+      if (y > 0) push(x, y - 1); if (y < h - 1) push(x, y + 1);
+    }
+    const out = new Uint8Array(w * h);
+    for (let i = 0; i < w * h; i++) out[i] = (m[i] || !outside[i]) ? 1 : 0;
+    return out;
+  }
+  function keepLarge(m, w, h, frac) {
+    const lab = new Int32Array(w * h).fill(-1);
+    const sizes = [];
+    const st = [];
+    for (let s = 0; s < w * h; s++) {
+      if (!m[s] || lab[s] !== -1) continue;
+      const id = sizes.length; let n = 0;
+      lab[s] = id; st.push(s);
+      while (st.length) {
+        const i = st.pop(); n++;
+        const x = i % w, y = (i - x) / w;
+        for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+          const xx = x + dx, yy = y + dy;
+          if (xx < 0 || yy < 0 || xx >= w || yy >= h) continue;
+          const j = yy * w + xx;
+          if (m[j] && lab[j] === -1) { lab[j] = id; st.push(j); }
+        }
       }
+      sizes.push(n);
+    }
+    const mx = Math.max(0, ...sizes);
+    const out = new Uint8Array(w * h);
+    for (let i = 0; i < w * h; i++) if (m[i] && sizes[lab[i]] >= Math.max(30, mx * frac)) out[i] = 1;
+    return out;
+  }
+
+  // Build a crop mask from unwrapped pixel list [x, y]
+  function cropFromPixels(pixels, pad) {
+    let minX = 1e9, maxX = -1e9, minY = 1e9, maxY = -1e9;
+    pixels.forEach(([x, y]) => { minX = Math.min(minX, x); maxX = Math.max(maxX, x); minY = Math.min(minY, y); maxY = Math.max(maxY, y); });
+    minX = Math.floor(minX) - pad; maxX = Math.ceil(maxX) + pad;
+    minY = Math.floor(minY) - pad; maxY = Math.ceil(maxY) + pad;
+    const w = maxX - minX + 1, h = maxY - minY + 1;
+    const m = new Uint8Array(w * h);
+    pixels.forEach(([x, y]) => {
+      const xx = Math.round(x) - minX, yy = Math.round(y) - minY;
+      if (xx >= 0 && yy >= 0 && xx < w && yy < h) m[yy * w + xx] = 1;
     });
-    // outline = dilated mask pixels adjacent to outside, plus a soft glow band
-    const img = ctx.getImageData(0, 0, W, H);
-    const out = img.data;
-    const col = color || [110, 255, 190];
-    // distance from dilated boundary via small search
-    const band = 7;
-    let bx0 = W, bx1 = -1, by0 = H, by1 = -1;
-    d.maskPixels.forEach(([x, y]) => { const xx = ((Math.round(x) % W) + W) % W; bx0 = Math.min(bx0, xx); bx1 = Math.max(bx1, xx); by0 = Math.min(by0, y); by1 = Math.max(by1, y); });
-    const seamSpan = (bx1 - bx0) > W * 0.5;
-    const pad = R + band + 2;
-    const y0 = Math.max(0, by0 - pad), y1 = Math.min(H - 1, by1 + pad);
-    const xStart = seamSpan ? 0 : bx0 - pad, xEnd = seamSpan ? W - 1 : bx1 + pad;
-    for (let y = y0; y <= y1; y++) {
-      for (let xr = xStart; xr <= xEnd; xr++) {
-        const x = ((xr % W) + W) % W;
-        const i = y * W + x;
-        if (!dil[i]) {
-          // outside: glow if near dilated mask
-          let near = 99;
-          for (let dy = -band; dy <= band && near > 0; dy++) {
-            const yy = y + dy; if (yy < 0 || yy >= H) continue;
-            for (let dx = -band; dx <= band; dx++) {
-              if (dx * dx + dy * dy > band * band) continue;
-              const xx = ((x + dx) % W + W) % W;
-              if (dil[yy * W + xx]) { near = Math.min(near, Math.sqrt(dx * dx + dy * dy)); }
-            }
-          }
-          if (near < band) {
-            const a = Math.pow(1 - near / band, 1.6) * 0.55;
-            const p = i * 4;
-            const na = Math.min(1, out[p + 3] / 255 + a);
-            out[p] = col[0]; out[p + 1] = col[1]; out[p + 2] = col[2]; out[p + 3] = Math.round(na * 255);
-          }
-          continue;
-        }
-        // inside dilated: boundary if any 4-neighbour outside
-        let edge = false;
-        for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1], [2, 0], [-2, 0], [0, 2], [0, -2]]) {
-          const yy = y + dy; if (yy < 0 || yy >= H) { edge = true; break; }
-          const xx = ((x + dx) % W + W) % W;
-          if (!dil[yy * W + xx]) { edge = true; break; }
-        }
-        const p = i * 4;
-        if (edge) {
-          out[p] = 235; out[p + 1] = 255; out[p + 2] = 245; out[p + 3] = 245;
-        } else {
-          // faint inner tint so the changed shape reads as highlighted
-          const a = 0.16;
-          out[p] = col[0]; out[p + 1] = col[1]; out[p + 2] = col[2];
-          out[p + 3] = Math.max(out[p + 3], Math.round(a * 255));
-        }
+    return { m, w, h, x0: minX, y0: minY };
+  }
+
+  function cleanDiffCrop(pixels) {
+    const c = cropFromPixels(pixels, 56);
+    let m = dilate(c.m, c.w, c.h, 3);
+    m = erode(m, c.w, c.h, 3);
+    m = fillHoles(m, c.w, c.h);
+    m = erode(m, c.w, c.h, 1);
+    m = dilate(m, c.w, c.h, 1);
+    m = keepLarge(m, c.w, c.h, 0.08);
+    m = fillHoles(m, c.w, c.h);
+    c.m = m;
+    return c;
+  }
+
+  // Draw an object's own alpha (sprite or accent) into a full-size mask canvas.
+  function drawObjectAlpha(ctx, sprites, cand, W, H, u, v, sizePx, which) {
+    const spriteName = which === "B" ? cand.spriteB : cand.sprite;
+    for (const shift of [-W, 0, W]) {
+      if (spriteName && sprites[spriteName]) {
+        const img = sprites[spriteName];
+        const cx = u * W + shift, cy = v * H;
+        const aspect = img.width / Math.max(1, img.height);
+        const dh = sizePx, dw = dh * aspect;
+        ctx.save();
+        ctx.translate(cx, cy);
+        if (cand.flipX) ctx.scale(-1, 1);
+        ctx.drawImage(img, -dw / 2, -dh / 2, dw, dh);
+        ctx.restore();
+      } else if (cand.accent) {
+        drawAccentShape(ctx, cand.accent, u * W + shift, v * H, sizePx, cand.color || "#6ef7e8");
       }
     }
-    ctx.putImageData(img, 0, 0);
-
-    // rings sized to each region's bounding box
-    d.regions.forEach((r) => {
-      const cx = r.cx, cy = r.cy + 0.5;
-      const rx = (r.maxX - r.minX + 1) / 2 + 12;
-      const ry = (r.maxY - r.minY + 1) / 2 + 12;
-      for (const shift of [-W, 0, W]) {
+  }
+  // Accent shapes without the soft glow halo, so the outline traces the object itself.
+  function drawAccentShape(ctx, kind, cx, cy, sizePx, colorHex) {
+    ctx.save();
+    ctx.translate(cx, cy);
+    if (kind === "lotus") {
+      for (let i = 0; i < 6; i++) {
         ctx.save();
-        ctx.strokeStyle = "rgba(140, 255, 205, 0.95)";
-        ctx.lineWidth = 4;
-        ctx.shadowColor = "rgba(90, 255, 190, 0.9)";
-        ctx.shadowBlur = 14;
+        ctx.rotate((i / 6) * Math.PI * 2);
+        ctx.fillStyle = colorHex;
+        ctx.globalAlpha = 0.88;
         ctx.beginPath();
-        ctx.ellipse(cx + shift, cy, rx, ry, 0, 0, Math.PI * 2);
-        ctx.stroke();
+        ctx.ellipse(0, -sizePx * 0.24, sizePx * 0.13, sizePx * 0.26, 0, 0, Math.PI * 2);
+        ctx.fill();
         ctx.restore();
       }
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = "#fff8d6";
+      ctx.beginPath();
+      ctx.arc(0, 0, sizePx * 0.11, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (kind === "crystal") {
+      const shards = [
+        [0, 0, sizePx * 0.16, sizePx * 0.48, 0],
+        [-sizePx * 0.15, sizePx * 0.08, sizePx * 0.11, sizePx * 0.34, -0.32],
+        [sizePx * 0.16, sizePx * 0.1, sizePx * 0.11, sizePx * 0.32, 0.34]
+      ];
+      shards.forEach(([sx, sy, sw, sh, rot]) => {
+        ctx.save();
+        ctx.translate(sx, sy);
+        ctx.rotate(rot);
+        ctx.fillStyle = colorHex;
+        ctx.beginPath();
+        ctx.moveTo(0, -sh);
+        ctx.lineTo(sw, 0);
+        ctx.lineTo(0, sh * 0.42);
+        ctx.lineTo(-sw, 0);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      });
+    } else {
+      ctx.fillStyle = "#ffffff";
+      ctx.beginPath();
+      ctx.arc(0, 0, sizePx * 0.15, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = colorHex;
+      ctx.lineWidth = Math.max(2, sizePx * 0.05);
+      for (let i = 0; i < 4; i++) {
+        const a = (i / 4) * Math.PI;
+        ctx.beginPath();
+        ctx.moveTo(Math.cos(a) * -sizePx * 0.38, Math.sin(a) * -sizePx * 0.38);
+        ctx.lineTo(Math.cos(a) * sizePx * 0.38, Math.sin(a) * sizePx * 0.38);
+        ctx.stroke();
+      }
+      // include the soft luminous body so the orb reads as one object
+      const g = ctx.createRadialGradient(0, 0, sizePx * 0.05, 0, 0, sizePx * 0.34);
+      g.addColorStop(0, "rgba(255,255,255,0.9)");
+      g.addColorStop(1, "rgba(255,255,255,0)");
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(0, 0, sizePx * 0.34, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  function alphaCrop(maskCanvas, W, H, thresh, uCenter) {
+    const data = maskCanvas.getContext("2d").getImageData(0, 0, W, H).data;
+    const pix = [];
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      if (data[(y * W + x) * 4 + 3] > thresh) {
+        const xu = uCenter * W + wrapDu((x + 0.5) / W, uCenter) * W;
+        pix.push([xu, y]);
+      }
+    }
+    if (!pix.length) return null;
+    const c = cropFromPixels(pix, 56);
+    let m = fillHoles(c.m, c.w, c.h);
+    m = keepLarge(m, c.w, c.h, 0.05);
+    c.m = m;
+    return c;
+  }
+
+  function unionCrops(a, b) {
+    if (!a) return b;
+    if (!b) return a;
+    const x0 = Math.min(a.x0, b.x0), y0 = Math.min(a.y0, b.y0);
+    const x1 = Math.max(a.x0 + a.w, b.x0 + b.w), y1 = Math.max(a.y0 + a.h, b.y0 + b.h);
+    const w = x1 - x0, h = y1 - y0;
+    const m = new Uint8Array(w * h);
+    const put = (c) => {
+      for (let y = 0; y < c.h; y++) for (let x = 0; x < c.w; x++) if (c.m[y * c.w + x]) m[(y + c.y0 - y0) * w + (x + c.x0 - x0)] = 1;
+    };
+    put(a); put(b);
+    return { m, w, h, x0, y0 };
+  }
+
+  function bboxOfCrop(c) {
+    let minX = 1e9, maxX = -1e9, minY = 1e9, maxY = -1e9, n = 0;
+    for (let y = 0; y < c.h; y++) for (let x = 0; x < c.w; x++) if (c.m[y * c.w + x]) {
+      minX = Math.min(minX, x + c.x0); maxX = Math.max(maxX, x + c.x0);
+      minY = Math.min(minY, y + c.y0); maxY = Math.max(maxY, y + c.y0); n++;
+    }
+    return { minX, maxX, minY, maxY, cx: (minX + maxX + 1) / 2, cy: (minY + maxY + 1) / 2, count: n };
+  }
+
+  // distance (in panorama px) to the mask boundary, chamfer 3-4
+  function boundaryDistance(c) {
+    const w = c.w, h = c.h, m = c.m;
+    const INF = 1e9;
+    const d = new Float32Array(w * h);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const i = y * w + x;
+      const v = m[i];
+      let b = false;
+      const nb = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+      for (const [dx, dy] of nb) {
+        const xx = x + dx, yy = y + dy;
+        const nv = (xx < 0 || yy < 0 || xx >= w || yy >= h) ? 0 : m[yy * w + xx];
+        if (nv !== v) { b = true; break; }
+      }
+      d[i] = b ? 0 : INF;
+    }
+    const at = (x, y) => (x < 0 || y < 0 || x >= w || y >= h) ? INF : d[y * w + x];
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const i = y * w + x;
+      d[i] = Math.min(d[i], at(x - 1, y) + 3, at(x, y - 1) + 3, at(x - 1, y - 1) + 4, at(x + 1, y - 1) + 4);
+    }
+    for (let y = h - 1; y >= 0; y--) for (let x = w - 1; x >= 0; x--) {
+      const i = y * w + x;
+      d[i] = Math.min(d[i], at(x + 1, y) + 3, at(x, y + 1) + 3, at(x + 1, y + 1) + 4, at(x - 1, y + 1) + 4);
+    }
+    for (let i = 0; i < w * h; i++) d[i] /= 3;
+    return d;
+  }
+
+  // Hand-traced silhouettes (original 4096x1024 painting pixels) for recolor / mirror
+  // differences, whose changed pixels cover a soft region rather than an object edge.
+  const HAND_OUTLINES = {"f_orchid_c":[[[74,724],[84,700],[104,684],[128,676],[150,682],[166,694],[176,708],[192,696],[214,692],[232,704],[244,718],[262,712],[284,718],[296,732],[312,724],[334,722],[352,730],[362,746],[358,766],[346,782],[330,794],[310,804],[290,812],[268,818],[246,812],[224,818],[202,810],[180,816],[156,810],[132,802],[108,788],[88,768],[74,744]]],"f_fall_c":[[[1205,452],[1215,440],[1260,434],[1320,434],[1365,438],[1382,446],[1380,500],[1376,560],[1372,620],[1368,670],[1360,700],[1330,706],[1290,704],[1250,698],[1222,688],[1212,660],[1208,610],[1206,550],[1205,500]]],"f_lotus_c":[[[2248,232],[2262,214],[2278,204],[2290,214],[2300,196],[2312,190],[2322,204],[2336,196],[2350,204],[2360,218],[2378,214],[2396,222],[2406,236],[2396,248],[2378,254],[2360,252],[2346,262],[2330,266],[2326,290],[2324,318],[2318,318],[2316,290],[2312,266],[2296,262],[2280,256],[2262,250],[2248,242]],[[2132,330],[2146,312],[2162,302],[2174,312],[2184,296],[2196,290],[2206,304],[2220,296],[2234,304],[2244,318],[2262,314],[2280,322],[2290,336],[2280,348],[2262,354],[2244,352],[2230,362],[2214,366],[2210,390],[2208,420],[2202,420],[2200,390],[2196,366],[2180,362],[2164,356],[2146,350],[2132,342]]],"f_mush_c":[[[2136,648],[2146,630],[2168,620],[2200,616],[2232,622],[2254,636],[2262,652],[2252,666],[2236,672],[2226,688],[2204,698],[2180,694],[2164,680],[2146,672],[2132,660]],[[2070,812],[2082,796],[2102,790],[2122,798],[2136,814],[2134,834],[2118,848],[2096,850],[2078,836],[2068,822]],[[2130,824],[2144,804],[2168,794],[2198,792],[2230,800],[2254,816],[2262,832],[2248,846],[2232,850],[2228,876],[2220,890],[2204,888],[2200,852],[2176,850],[2150,842],[2132,834]]],"f_neb_mir":[[[3660,278],[3658,297],[3651,316],[3640,334],[3624,351],[3605,366],[3583,378],[3557,388],[3530,396],[3501,400],[3472,402],[3443,400],[3414,396],[3387,388],[3361,378],[3339,366],[3320,351],[3304,334],[3293,316],[3286,297],[3284,278],[3286,259],[3293,240],[3304,222],[3320,205],[3339,190],[3361,178],[3387,168],[3414,160],[3443,156],[3472,154],[3501,156],[3530,160],[3557,168],[3583,178],[3605,190],[3624,205],[3640,222],[3651,240],[3658,259]]],"f_str_mir":[[[3506,806],[3520,802],[3538,804],[3546,812],[3536,818],[3516,818],[3506,812]],[[3416,828],[3436,822],[3464,822],[3488,828],[3492,840],[3476,848],[3444,848],[3420,842]],[[3446,866],[3470,860],[3510,860],[3546,866],[3562,876],[3550,886],[3510,890],[3472,888],[3448,880]],[[3436,892],[3460,886],[3500,886],[3528,894],[3532,904],[3506,912],[3466,912],[3440,904]],[[3396,914],[3420,906],[3466,904],[3512,908],[3542,918],[3540,932],[3504,942],[3440,944],[3406,934],[3394,924]],[[3375,812],[3365,818],[3345,818],[3335,812],[3343,804],[3361,802],[3375,806]],[[3461,842],[3437,848],[3405,848],[3389,840],[3393,828],[3417,822],[3445,822],[3465,828]],[[3433,880],[3409,888],[3371,890],[3331,886],[3319,876],[3335,866],[3371,860],[3411,860],[3435,866]],[[3441,904],[3415,912],[3375,912],[3349,904],[3353,894],[3381,886],[3421,886],[3445,892]],[[3487,924],[3475,934],[3441,944],[3377,942],[3341,932],[3339,918],[3369,908],[3415,904],[3461,906],[3485,914]]],"f_orchid2_c":[[[3636,660],[3648,640],[3672,630],[3704,630],[3732,642],[3752,634],[3778,644],[3776,662],[3754,674],[3716,680],[3680,676],[3652,672]],[[3694,706],[3718,694],[3748,690],[3778,696],[3808,690],[3834,702],[3844,722],[3832,742],[3802,756],[3762,760],[3728,752],[3702,736]]],"__aurora__":[[[112,170],[138,148],[176,136],[216,140],[250,158],[270,188],[276,226],[266,266],[244,298],[206,314],[164,312],[128,294],[102,260],[92,218],[98,188]]]};
+  function handPolyCrop(polys) {
+    let minX = 1e9, maxX = -1e9, minY = 1e9, maxY = -1e9;
+    polys.forEach((p) => p.forEach(([x, y]) => { minX = Math.min(minX, x); maxX = Math.max(maxX, x); minY = Math.min(minY, y); maxY = Math.max(maxY, y); }));
+    const pad = 56;
+    const x0 = Math.floor(minX) - pad, y0 = Math.floor(minY) + PAD_TOP - pad;
+    const w = Math.ceil(maxX) - Math.floor(minX) + 1 + pad * 2, h = Math.ceil(maxY) - Math.floor(minY) + 1 + pad * 2;
+    const c = document.createElement("canvas");
+    c.width = w; c.height = h;
+    const ctx = c.getContext("2d");
+    ctx.fillStyle = "#fff";
+    polys.forEach((p) => {
+      ctx.beginPath();
+      p.forEach(([x, y], i) => { const xx = x - x0, yy = y + PAD_TOP - y0; if (i) ctx.lineTo(xx, yy); else ctx.moveTo(xx, yy); });
+      ctx.closePath();
+      ctx.fill();
+    });
+    const data = ctx.getImageData(0, 0, w, h).data;
+    const m = new Uint8Array(w * h);
+    for (let i = 0; i < w * h; i++) m[i] = data[i * 4 + 3] > 127 ? 1 : 0;
+    return { m, w, h, x0, y0 };
+  }
+
+  function buildOutlines(room) {
+    const W = room.canvasA.width, H = room.canvasA.height;
+    const sprites = room.sprites || {};
+    const mkCanvas = () => { const c = document.createElement("canvas"); c.width = W; c.height = H; return c; };
+    room.diffs.forEach((d) => {
+      const cand = d.cand || {};
+      const crops = [];
+      const alphaFor = (u, v, size, which) => {
+        const c = mkCanvas();
+        drawObjectAlpha(c.getContext("2d"), sprites, cand, W, H, u, v, size, which);
+        const isSprite = which === "B" ? !!cand.spriteB : !!cand.sprite;
+        return alphaCrop(c, W, H, isSprite ? 28 : 70, u);
+      };
+      // original authored positions (before mask recentering) in padded pixels
+      const uA = cand.u != null ? cand.u : d.uA;
+      const vA = cand.vPad != null ? cand.vPad : d.vA;
+      if (d.type === "add" || d.type === "remove") {
+        const c = alphaFor(uA, vA, cand.size || 80, "A");
+        if (c) crops.push(c);
+      } else if (d.type === "move") {
+        const uB = cand.uB != null ? cand.uB : d.uB;
+        const vB = cand.vBPad != null ? cand.vBPad : d.vB;
+        const a = alphaFor(uA, vA, cand.size || 80, "A");
+        const b = alphaFor(uB, vB, cand.size || 80, "A");
+        if (a) crops.push(a);
+        if (b) crops.push(b);
+      } else if (d.type === "swap") {
+        const a = alphaFor(uA, vA, cand.size || 80, "A");
+        const b = alphaFor(uA, vA, cand.size || 80, "B");
+        const u = unionCrops(a, b);
+        if (u) crops.push(u);
+      } else if (d.type === "scale") {
+        const a = alphaFor(uA, vA, cand.size || 64, "A");
+        const b = alphaFor(uA, vA, (cand.size || 64) * (d.scaleMultUsed || 1.6), "A");
+        const u = unionCrops(a, b);
+        if (u) crops.push(u);
+      }
+      if (!crops.length) {
+        const hp = HAND_OUTLINES[d.key] || (d.name === "Aurora Tint Shift" ? HAND_OUTLINES.__aurora__ : null);
+        if (hp) crops.push(handPolyCrop(hp));
+        else (d.maskGroups || []).forEach((g) => { if (g.length) crops.push(cleanDiffCrop(g)); });
+      }
+      d.outlineCrops = crops;
+      d.outlineBoxes = crops.map(bboxOfCrop);
     });
   }
 
   E.buildPanoramaRoom = async function (worldId, selectedKeys, variantIdx, subtlety) {
-    const room = await origBuild(worldId, selectedKeys, variantIdx, subtlety);
-    const canvasA = room.canvasA, canvasB = room.canvasB;
-    computeMasks(canvasA, canvasB, room.diffs);
-    // Re-center each difference on its real changed pixels (mask bounding-box center).
+    E._building = true;
+    let room;
+    try { room = await origBuild(worldId, selectedKeys, variantIdx, subtlety); }
+    finally { E._building = false; }
+    // extend sky upward, identical in A and B
+    const srcA = room.canvasA, srcB = room.canvasB;
+    const extA = extendSky(srcA);
+    // B gets the same sky: copy extended A, then paste B's painting below
+    const extB = document.createElement("canvas");
+    extB.width = extA.width; extB.height = extA.height;
+    const bx = extB.getContext("2d");
+    bx.drawImage(extA, 0, 0);
+    bx.drawImage(srcB, 0, PAD_TOP);
+    room.canvasA = extA;
+    room.canvasB = extB;
+    const W = extA.width, H = extA.height;
+    const oldCylH = (2 * Math.PI * R_CYL) / 4;
+    const cylH = oldCylH * (H / BASE_H);
+    const unitsPerPx = oldCylH / BASE_H;
+    const shift = PAD_TOP * unitsPerPx - (cylH / 2 - oldCylH / 2);
+    E.VIEW_CYL_HEIGHT = cylH;
+    E.CYL_Y_SHIFT = shift;
+    E.PADDED = true;
+    E.PAD_TOP = PAD_TOP;
+    const geo = new THREE.CylinderGeometry(R_CYL, R_CYL, cylH, 96, 1, true);
+    room.cylGeo = geo;
+    const replaceTex = (scene, canvas) => {
+      scene.traverse((o) => {
+        if (o.isMesh && o.geometry && o.geometry.type === "CylinderGeometry" && o.material && o.material.map && o.material.map.image && (o.material.map.image === srcA || o.material.map.image === srcB)) {
+          o.geometry = geo;
+          const t = new THREE.CanvasTexture(canvas);
+          t.colorSpace = THREE.SRGBColorSpace;
+          t.minFilter = THREE.LinearFilter;
+          t.magFilter = THREE.LinearFilter;
+          t.wrapS = THREE.RepeatWrapping;
+          o.material.map = t;
+          o.material.needsUpdate = true;
+          o.position.y = shift;
+        }
+      });
+    };
+    replaceTex(room.sceneA, extA);
+    replaceTex(room.sceneB, extB);
+
+    // remap authored anchors into padded UV
+    const vPad = (v) => (PAD_TOP + v * BASE_H) / H;
+    room.diffs.forEach((d) => {
+      if (d.cand) {
+        d.cand.vPad = vPad(d.cand.v);
+        if (d.cand.vB != null) d.cand.vBPad = vPad(d.cand.vB);
+      }
+      d.vA = vPad(d.vA);
+      d.vB = vPad(d.vB);
+    });
+
+    computeMasks(extA, extB, room.diffs);
     room.diffs.forEach((d) => {
       const regs = d.regions || [];
       if (!regs.length) return;
-      const W0 = canvasA.width, H0 = canvasA.height;
-      const toUV = (r) => [(((r.cx / W0) % 1) + 1) % 1, (r.cy + 0.5) / H0];
+      const toUV = (r) => [(((r.cx / W) % 1) + 1) % 1, (r.cy + 0.5) / H];
       if (d.type === "move" && regs.length === 2) {
         const [ua, va] = toUV(regs[0]);
         const [ub, vb] = toUV(regs[1]);
@@ -2409,32 +2803,94 @@ window.SGPanoEngine = (function () {
       d.posA = E.uvToWorld3D(d.uA, d.vA, 0.15);
       d.posB = E.uvToWorld3D(d.uB, d.vB, 0.15);
     });
-    const W = canvasA.width, H = canvasA.height;
-    const ovA = document.createElement("canvas"); ovA.width = W; ovA.height = H;
-    const ovB = document.createElement("canvas"); ovB.width = W; ovB.height = H;
-    const mk = (cv) => {
-      const t = new THREE.CanvasTexture(cv);
-      t.colorSpace = THREE.SRGBColorSpace;
-      t.minFilter = THREE.LinearFilter;
-      const m = new THREE.Mesh(room.cylGeo, new THREE.MeshBasicMaterial({ map: t, side: THREE.DoubleSide, transparent: true, depthWrite: false }));
+    buildOutlines(room);
+
+    // distance-field overlay: R = distance to nearest found outline boundary
+    const DIST_MAX = 48;
+    const mkField = () => {
+      const c = document.createElement("canvas");
+      c.width = W; c.height = H;
+      const ctx = c.getContext("2d");
+      const img = ctx.createImageData(W, H);
+      for (let i = 0; i < W * H; i++) { img.data[i * 4] = 255; img.data[i * 4 + 3] = 255; }
+      ctx.putImageData(img, 0, 0);
+      return { c, ctx, img };
+    };
+    const field = mkField();
+    const dist = new Float32Array(W * H).fill(DIST_MAX);
+    const tex = new THREE.CanvasTexture(field.c);
+    tex.colorSpace = THREE.NoColorSpace;
+    tex.minFilter = THREE.LinearFilter;
+    tex.magFilter = THREE.LinearFilter;
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.generateMipmaps = false;
+    const uniforms = { uPulse: { value: 0 } };
+    const mat = new THREE.MeshBasicMaterial({ map: tex, side: THREE.DoubleSide, transparent: true, depthWrite: false, depthTest: false });
+    mat.onBeforeCompile = (shader) => {
+      shader.uniforms.uPulse = uniforms.uPulse;
+      shader.fragmentShader = shader.fragmentShader
+        .replace("#include <common>", "#include <common>\nuniform float uPulse;")
+        .replace("#include <map_fragment>", `
+          float distPx = texture2D(map, vMapUv).r * ${DIST_MAX.toFixed(1)};
+          float px = max(fwidth(distPx), 0.0001);
+          float halfW = 1.25 * px;
+          float stroke = 1.0 - smoothstep(halfW * 0.75, halfW * 1.45, distPx);
+          float glowW = (5.0 + 7.0 * uPulse) * px;
+          float glow = exp(-distPx / glowW) * (0.55 + 0.45 * uPulse);
+          float a = max(stroke, glow * (1.0 - stroke));
+          if (distPx > glowW * 4.0) a = 0.0;
+          diffuseColor = vec4(mix(vec3(0.35, 1.0, 0.78), vec3(1.0, 1.0, 0.95), stroke), a);
+        `);
+    };
+    const addOverlay = (scene) => {
+      const m = new THREE.Mesh(geo, mat);
       m.scale.set(-1, 1, 1);
       m.scale.multiplyScalar(0.992);
+      m.position.y = shift;
       m.renderOrder = 5;
       m.raycast = function () {};
-      return { t, m };
+      scene.add(m);
     };
-    const a = mk(ovA), b = mk(ovB);
-    room.sceneA.add(a.m); room.sceneB.add(b.m);
-    room.overlay = { ovA, ovB, texA: a.t, texB: b.t };
+    addOverlay(room.sceneA);
+    addOverlay(room.sceneB);
+    room.outlineUniforms = uniforms;
     room.markFound = function (d) {
-      drawFoundOverlay(ovA.getContext("2d"), W, H, d);
-      drawFoundOverlay(ovB.getContext("2d"), W, H, d);
-      a.t.needsUpdate = true; b.t.needsUpdate = true;
+      (d.outlineCrops || []).forEach((c) => {
+        const bd = boundaryDistance(c);
+        for (let y = 0; y < c.h; y++) {
+          const yy = y + c.y0;
+          if (yy < 0 || yy >= H) continue;
+          for (let x = 0; x < c.w; x++) {
+            const xx = ((x + c.x0) % W + W) % W;
+            const i = yy * W + xx;
+            const v = bd[y * c.w + x];
+            if (v < dist[i]) dist[i] = v;
+          }
+        }
+      });
+      const data = field.img.data;
+      for (let i = 0; i < W * H; i++) data[i * 4] = Math.round(Math.min(1, dist[i] / DIST_MAX) * 255);
+      field.ctx.putImageData(field.img, 0, 0);
+      tex.needsUpdate = true;
+      room.outlinePulseAt = performance.now();
     };
+    room.outlineField = field.c;
+    if (typeof window !== "undefined") window.__SG_FIELD_ROOM__ = room;
     return room;
   };
+
+  // padded-panorama UV -> world, including the vertical shift that keeps the painting framed
+  const baseUv = E.uvToWorld3D;
+  E.uvToWorld3D = function (u, v, radiusOffset) {
+    if (!E.PADDED || E._building) return baseUv(u, v, radiusOffset);
+    const r = R_CYL - (radiusOffset || 0.08);
+    const theta = u * Math.PI * 2;
+    const x = -r * Math.sin(theta);
+    const z = r * Math.cos(theta);
+    const y = (0.5 - v) * E.VIEW_CYL_HEIGHT + (E.CYL_Y_SHIFT || 0);
+    return new THREE.Vector3(x, y, z);
+  };
   E.computeMasks = computeMasks;
-  E.drawFoundOverlay = drawFoundOverlay;
 })();
 
 ;
@@ -3046,14 +3502,6 @@ window.SGIntro = (function () {
     playing: false,
     ended: false,
 
-    // Set-path Rail Camera with 3 Waypoint Stations (synced A & B)
-    stations: [
-      { id: 0, name: "Waterfall Clearing", short: "S1 · Waterfall", uCenter: 0.17, railPos: new THREE.Vector3(-0.7, 0.0, 0.8) },
-      { id: 1, name: "Ancient Banyan",     short: "S2 · Banyan",    uCenter: 0.50, railPos: new THREE.Vector3(0.0,  0.15, -0.9) },
-      { id: 2, name: "Starlight Stream",   short: "S3 · Stream",    uCenter: 0.83, railPos: new THREE.Vector3(0.8, -0.05, 0.6) }
-    ],
-    stationIdx: 0,
-    targetStationIdx: 0,
     camPos: new THREE.Vector3(-0.7, 0.0, 0.8),
     yaw: 0,           // radians; 0 faces +Z (u=0); increases clockwise matching u*2PI
     targetYaw: 0,
@@ -3144,7 +3592,7 @@ window.SGIntro = (function () {
           </div>
 
           <div style="font-size:11px;color:var(--muted);line-height:1.45">
-            <strong>Controls:</strong> You stand in the middle of the painted forest. Drag to look all the way around, 360°, drag up or down to tilt a little, pinch or use <code>+ / −</code> to zoom, and tap differences in <strong>either the Intended or the Divergent scene</strong>. Single misses wobble gently with no time cost!
+            <strong>Controls:</strong> You stand in the middle of the painted forest. Drag to look all the way around, 360°, drag up to look high into the sky, or down a little, pinch or use <code>+ / −</code> to zoom, and tap differences in <strong>either the Intended or the Divergent scene</strong>. Single misses wobble gently with no time cost!
           </div>
 
           <div class="start-actions" style="display:flex;gap:8px;flex-wrap:wrap">
@@ -3205,6 +3653,7 @@ window.SGIntro = (function () {
 
         <!-- TOAST -->
         <div id="gameToast" class="game-toast"></div>
+        <div id="foundLabel" class="found-label"></div>
 
         <!-- SPARKLE-FOG ANTI-SPAM LOCK OVERLAY -->
         <div id="spamOverlay" class="freeze-overlay hidden" style="background:rgba(124,58,237,0.30);border-color:#c084fc">
@@ -3217,9 +3666,6 @@ window.SGIntro = (function () {
         <!-- BOTTOM CONTROLS -->
         <div class="game-bottom-hud">
           <div class="controls-row">
-            <button class="ctrl-btn active" id="btnViewMode">Split A/B</button>
-            <button class="ctrl-btn hidden" id="btnSwapAB">View: B</button>
-            <button class="ctrl-btn peek hidden" id="btnPeekA">Hold Peek A</button>
             <button class="ctrl-btn" id="btnZoomOut">−</button>
             <button class="ctrl-btn" id="btnZoomIn">+</button>
           </div>
@@ -3254,10 +3700,8 @@ window.SGIntro = (function () {
     oppFog: document.getElementById("oppFog"),
     hintArrow: document.getElementById("hintArrow"),
     gameToast: document.getElementById("gameToast"),
+    foundLabel: document.getElementById("foundLabel"),
     spamOverlay: document.getElementById("spamOverlay"),
-    btnViewMode: document.getElementById("btnViewMode"),
-    btnSwapAB: document.getElementById("btnSwapAB"),
-    btnPeekA: document.getElementById("btnPeekA"),
     resultsModal: document.getElementById("resultsModal"),
     resultsCard: document.getElementById("resultsCard"),
     statCoins: document.getElementById("statCoins"),
@@ -3317,10 +3761,6 @@ window.SGIntro = (function () {
     el.splitDivider.classList.toggle("hidden", !split);
     el.splitDivider.classList.toggle("horiz", port);
     el.splitDivider.classList.toggle("vert", !port);
-    el.btnViewMode.textContent = split ? "Split A/B" : "Single View";
-    el.btnViewMode.classList.toggle("active", split);
-    el.btnSwapAB.classList.toggle("hidden", split);
-    el.btnPeekA.classList.toggle("hidden", split || app.singleSide !== "B");
 
     const topOffset = app.mode === "duel" ? 148 : 106;
     if (split) {
@@ -3343,17 +3783,26 @@ window.SGIntro = (function () {
       el.tagA.style.left = "12px";
       el.tagB.style.top = topOffset + "px";
       el.tagB.style.left = "12px";
-      el.btnSwapAB.textContent = app.singleSide === "B" ? "View: B" : "View: A";
     }
   }
 
   // ===== FREE 360° LOOK (camera stands at the panorama center) =====
-  const PITCH_LIMIT = 0.42;
-  // Keep the view inside the painted cylinder so the poles never show as black bands.
-  function pitchLimit() {
-    const edge = Math.atan((SGPanoEngine.CYL_HEIGHT / 2) / SGPanoEngine.CYL_RADIUS);
+  // Keep the view inside the painted cylinder, including the extended sky above.
+  // Upward limit is the panorama's top edge; downward limit stays at the painting's bottom edge.
+  function pitchBounds() {
+    const R = SGPanoEngine.CYL_RADIUS;
+    const h = SGPanoEngine.VIEW_CYL_HEIGHT || SGPanoEngine.CYL_HEIGHT;
+    const shift = SGPanoEngine.CYL_Y_SHIFT || 0;
+    const top = Math.atan((h / 2 + shift) / R);
+    const bot = Math.atan((-h / 2 + shift) / R);
     const halfV = THREE.MathUtils.degToRad(app.fov || 62) / 2;
-    return Math.max(0.0, Math.min(PITCH_LIMIT, edge - halfV - 0.02));
+    const up = Math.max(0, top - halfV - 0.012);
+    const down = Math.min(0, bot + halfV + 0.012);
+    return { up, down };
+  }
+  function clampPitch(p) {
+    const b = pitchBounds();
+    return Math.max(b.down, Math.min(b.up, p));
   }
   const FOV_MIN = 34;
   const FOV_MAX = 74;
@@ -3379,6 +3828,68 @@ window.SGIntro = (function () {
       el.oppProg.classList.add("pop");
     }
     updateRadarUI();
+  }
+
+
+  let foundLabelTimer = null;
+  function showFoundLabel(diff, side) {
+    const label = el.foundLabel;
+    if (!label || !app.room) return;
+    label.textContent = "✓ " + diff.name;
+    label.classList.add("show");
+    const W = app.room.canvasA.width, H = app.room.canvasA.height;
+    const boxes = (diff.outlineBoxes && diff.outlineBoxes.length) ? diff.outlineBoxes : (diff.regions || []);
+    const rect = el.viewportWrap.getBoundingClientRect();
+    const port = isPortrait();
+    const vpW = (app.viewMode === "split" && !port) ? rect.width / 2 : rect.width;
+    const vpH = (app.viewMode === "split" && port) ? rect.height / 2 : rect.height;
+    const originX = (app.viewMode === "split" && !port && side === "B") ? vpW : 0;
+    const originY = (app.viewMode === "split" && port && side === "B") ? vpH : 0;
+    let minX = 1e9, maxX = -1e9, minY = 1e9, maxY = -1e9;
+    boxes.forEach((b) => {
+      const xs = [b.minX, b.maxX, (b.minX + b.maxX) / 2];
+      const ys = [b.minY, b.maxY, (b.minY + b.maxY) / 2];
+      xs.forEach((x) => ys.forEach((y) => {
+        const u = (((x / W) % 1) + 1) % 1;
+        const v = (y + 0.5) / H;
+        const pr = window.__SG_TEST__.projectUV(u, v, side);
+        const sx = pr.x - rect.left, sy = pr.y - rect.top;
+        minX = Math.min(minX, sx); maxX = Math.max(maxX, sx);
+        minY = Math.min(minY, sy); maxY = Math.max(maxY, sy);
+      }));
+    });
+    label.style.left = "0px"; label.style.top = "0px";
+    const lw = label.offsetWidth || 140, lh = label.offsetHeight || 28;
+    const pad = 8;
+    const paneL = originX + pad, paneR = originX + vpW - pad;
+    const paneT = originY + pad, paneB = originY + vpH - pad;
+    const cx = (minX + maxX) / 2;
+    let lx = cx, ly = minY - lh / 2 - 10;
+    const fitsAbove = ly - lh / 2 >= paneT + 46;
+    if (!fitsAbove) {
+      const below = maxY + lh / 2 + 10;
+      if (below + lh / 2 <= paneB - 52) ly = below;
+      else {
+        ly = (minY + maxY) / 2;
+        const right = maxX + lw / 2 + 12;
+        const left = minX - lw / 2 - 12;
+        if (right + lw / 2 <= paneR) lx = right;
+        else lx = left;
+      }
+    }
+    lx = Math.max(paneL + lw / 2, Math.min(paneR - lw / 2, lx));
+    ly = Math.max(paneT + lh / 2 + 44, Math.min(paneB - lh / 2 - 48, ly));
+    // if clamping pushed it back onto the object, try the other side vertically
+    const overlaps = lx + lw / 2 > minX && lx - lw / 2 < maxX && ly + lh / 2 > minY && ly - lh / 2 < maxY;
+    if (overlaps) {
+      const below = maxY + lh / 2 + 10;
+      if (below + lh / 2 <= paneB - 8) ly = below;
+      else ly = Math.max(paneT + lh / 2, minY - lh / 2 - 10);
+    }
+    label.style.left = lx + "px";
+    label.style.top = ly + "px";
+    if (foundLabelTimer) clearTimeout(foundLabelTimer);
+    foundLabelTimer = setTimeout(() => label.classList.remove("show"), 1500);
   }
 
   // ===== FOUND OUTLINE (pixel mask overlay, identical in BOTH A & B) + sparkles =====
@@ -3567,7 +4078,8 @@ window.SGIntro = (function () {
     const py = dir.y * tHit;
     let u = Math.atan2(-dir.x, dir.z) / (Math.PI * 2);
     u = ((u % 1) + 1) % 1;
-    const v = 0.5 - py / SGPanoEngine.CYL_HEIGHT;
+    const cylH = SGPanoEngine.VIEW_CYL_HEIGHT || SGPanoEngine.CYL_HEIGHT;
+    const v = 0.5 - (py - (SGPanoEngine.CYL_Y_SHIFT || 0)) / cylH;
     const PW = app.room.canvasA.width, PH = app.room.canvasA.height;
     const px = u * PW, pyx = v * PH;
 
@@ -3598,10 +4110,10 @@ window.SGIntro = (function () {
         app.foundIds.add(hitDiffId);
         app.playerFindTimes.push(Math.round(app.elapsedSec));
         const diff = app.room.diffs[hitDiffId];
-        spawnFoundMarker(diff);
+        spawnFoundMarker(diff, tappedA ? "A" : "B");
         if (app.hintTargetId === hitDiffId) clearHintBeacon();
         SGAudio.correct();
-        showToast("✓ " + diff.name, 1400);
+        showFoundLabel(diff, tappedA ? "A" : "B");
         updateProgressUI(true, false);
         if (app.oppSession) app.oppSession.reportPlayerFind(app.foundIds.size);
         if (app.foundIds.size >= app.room.diffs.length) finishRun(true);
@@ -3821,7 +4333,7 @@ window.SGIntro = (function () {
 
     if (!app.dragging && (Math.abs(app.velYaw) > 0.0005 || Math.abs(app.velPitch) > 0.0005)) {
       app.targetYaw += app.velYaw * dt;
-      app.targetPitch = Math.max(-pitchLimit(), Math.min(pitchLimit(), app.targetPitch + app.velPitch * dt));
+      app.targetPitch = clampPitch(app.targetPitch + app.velPitch * dt);
       const decay = Math.exp(-dt * 3.2);
       app.velYaw *= decay;
       app.velPitch *= decay;
@@ -3833,9 +4345,8 @@ window.SGIntro = (function () {
       app.yaw -= k; app.targetYaw -= k;
     }
     app.fov += (app.targetFov - app.fov) * Math.min(1, dt * 10);
-    const pl = pitchLimit();
-    app.targetPitch = Math.max(-pl, Math.min(pl, app.targetPitch));
-    app.pitch = Math.max(-pl, Math.min(pl, app.pitch));
+    app.targetPitch = clampPitch(app.targetPitch);
+    app.pitch = clampPitch(app.pitch);
 
     app.camera.position.copy(app.camPos);
     app.camera.fov = app.fov;
@@ -3845,6 +4356,10 @@ window.SGIntro = (function () {
     app.camera.lookAt(app.camPos.x + lookX * 5, app.camPos.y + lookY * 5, app.camPos.z + lookZ * 5);
 
     app.room.anims.forEach((fn) => fn(t));
+    if (app.room.outlineUniforms) {
+      const age = app.room.outlinePulseAt ? (now - app.room.outlinePulseAt) / 1000 : 99;
+      app.room.outlineUniforms.uPulse.value = age < 0.9 ? Math.sin((age / 0.9) * Math.PI) : 0;
+    }
 
     for (let i = app.sparkles.length - 1; i >= 0; i--) {
       const s = app.sparkles[i];
@@ -3962,7 +4477,7 @@ window.SGIntro = (function () {
       const dPitch = dy * 0.0038 * k;
       app.targetYaw += dYaw;
       app.yaw += dYaw;
-      const np = Math.max(-pitchLimit(), Math.min(pitchLimit(), app.targetPitch + dPitch));
+      const np = clampPitch(app.targetPitch + dPitch);
       app.pitch += (np - app.targetPitch);
       app.targetPitch = np;
       const nowT = performance.now();
@@ -4015,29 +4530,13 @@ window.SGIntro = (function () {
   el.btnSfx.onclick = () => { SGAudio.toggleSfx(); refreshStartStats(); };
 
 
-  el.btnViewMode.onclick = () => {
-    SGAudio.swap();
-    app.viewMode = app.viewMode === "split" ? "single" : "split";
-    updateSplitChrome();
-  };
-  el.btnSwapAB.onclick = () => {
-    SGAudio.swap();
-    app.singleSide = app.singleSide === "B" ? "A" : "B";
-    updateSplitChrome();
-  };
-  el.btnPeekA.addEventListener("pointerdown", () => { app.peekingA = true; updateSplitChrome(); });
-  const endPeek = () => { if (app.peekingA) { app.peekingA = false; updateSplitChrome(); } };
-  el.btnPeekA.addEventListener("pointerup", endPeek);
-  el.btnPeekA.addEventListener("pointercancel", endPeek);
-  el.btnPeekA.addEventListener("pointerleave", endPeek);
-
   document.getElementById("btnZoomIn").onclick = () => { app.targetFov = Math.max(FOV_MIN, app.targetFov - 8); };
   document.getElementById("btnZoomOut").onclick = () => { app.targetFov = Math.min(FOV_MAX, app.targetFov + 8); };
 
   window.__SG_TEST__ = {
     getState: () => ({
       mode: app.mode, viewMode: app.viewMode, singleSide: app.singleSide,
-      playing: app.playing, ended: app.ended, stationIdx: app.stationIdx,
+      playing: app.playing, ended: app.ended,
       yaw: app.yaw, fov: app.fov, timerSec: app.timerSec,
       foundCount: app.foundIds.size, totalDiffs: app.room ? app.room.diffs.length : 0,
       oppFound: app.oppFound, misses: app.misses, hintsLeft: app.hintsLeft,
@@ -4046,7 +4545,7 @@ window.SGIntro = (function () {
     setView(yaw, pitch, fov) {
       app.velYaw = 0; app.velPitch = 0;
       app.yaw = app.targetYaw = yaw;
-      if (pitch != null) app.pitch = app.targetPitch = Math.max(-pitchLimit(), Math.min(pitchLimit(), pitch));
+      if (pitch != null) app.pitch = app.targetPitch = clampPitch(pitch);
       if (fov != null) app.fov = app.targetFov = fov;
       app.camPos.set(0, 0, 0);
     },
@@ -4097,6 +4596,21 @@ window.SGIntro = (function () {
       const ly = !useA && app.viewMode === "split" && port ? rect.top + H / 2 : rect.top;
       const inside = facing > 0 && cx >= lx && cx <= lx + vpW && cy >= ly && cy <= ly + vpH;
       return { x: cx, y: cy, inside, facing };
+    },
+    outlineDebug() {
+      const room = app.room;
+      return room.diffs.map((d) => ({
+        id: d.id, type: d.type, name: d.name,
+        cand: d.cand ? { sprite: d.cand.sprite, spriteB: d.cand.spriteB, accent: d.cand.accent, size: d.cand.size, u: d.cand.u, v: d.cand.v, vPad: d.cand.vPad } : null,
+        crops: (d.outlineCrops || []).map((c) => {
+          const cv = document.createElement('canvas'); cv.width = c.w; cv.height = c.h;
+          const ctx = cv.getContext('2d'); const img = ctx.createImageData(c.w, c.h);
+          let n = 0;
+          for (let i = 0; i < c.w * c.h; i++) { const on = c.m[i]; if (on) n++; img.data[i*4] = on?255:0; img.data[i*4+1]=on?255:0; img.data[i*4+2]=on?255:0; img.data[i*4+3]=255; }
+          ctx.putImageData(img, 0, 0);
+          return { w: c.w, h: c.h, x0: c.x0, y0: c.y0, n, url: cv.toDataURL() };
+        })
+      }));
     },
     canvases() { return app.room ? [app.room.canvasA.toDataURL(), app.room.canvasB.toDataURL(), app.room.overlay ? app.room.overlay.ovA.toDataURL() : null, app.room.overlay ? app.room.overlay.ovB.toDataURL() : null] : null; },
     triggerTapAt(x, y) { handleTap(x, y); }
