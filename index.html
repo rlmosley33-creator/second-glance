@@ -327,8 +327,9 @@ html, body {
 .hud-btn:disabled { opacity: 0.55; }
 .zoom-controls {
   position: absolute; bottom: calc(14px + var(--safe-b)); left: 50%; transform: translateX(-50%);
-  z-index: 12; display: flex; gap: 8px;
+  z-index: 12; display: flex; gap: 8px; pointer-events: none;
 }
+.zoom-controls .zoom-btn { pointer-events: auto; }
 .zoom-btn {
   width: 38px; height: 38px; border-radius: 12px; border: 1px solid rgba(148, 197, 255, 0.35);
   background: rgba(6, 12, 30, 0.84); color: #fff; font-size: 18px; font-weight: 800; cursor: pointer;
@@ -394,6 +395,18 @@ html, body {
 }
 .sg-cos-thumb img {
   width: 100%; height: 100%; object-fit: contain; display: block;
+}
+
+/* Strict progression: locked level tiles */
+.sg-lvl-tile.locked { cursor: not-allowed; border-color: rgba(148, 197, 255, 0.14); }
+.sg-lvl-tile.locked .sg-lvl-thumb { filter: grayscale(0.85) brightness(0.42); }
+.sg-lvl-tile.locked .sg-lvl-meta { opacity: 0.55; }
+.sg-lvl-tile.locked .sg-lvl-num { opacity: 0.7; }
+.sg-lvl-lock {
+  position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); z-index: 3;
+  font-size: 20px; line-height: 1; filter: drop-shadow(0 2px 4px rgba(0,0,0,0.8));
+  width: 34px; height: 34px; border-radius: 50%; display: flex; align-items: center; justify-content: center;
+  background: rgba(5, 10, 26, 0.72); border: 1px solid rgba(251, 191, 36, 0.55);
 }
 
 </style>
@@ -2376,7 +2389,7 @@ window.SGZodiacMap = (function () {
       color: "#38bdf8", levelCount: 24, startNum: 25, timeSec: 390, subtlety: 0.28, sneakyCount: 1, freeHints: 3,
       desc: "Deeper bioluminescence, tighter timers, and 1 sneaky difference per level.",
       criteria: [
-        { type: "worldClears", worldId: "p1", target: 6, label: "Beat 6 levels in Inner Glade" },
+        { type: "worldClears", worldId: "p1", target: 24, label: "Clear all 24 levels in Inner Glade" },
         { type: "virgoStars", target: 14, label: "Earn 14 Virgo Stars" },
         { type: "spendEnergy", target: 2, label: "Channel 2 ⚡ Energy to open gate" }
       ]
@@ -2386,7 +2399,7 @@ window.SGZodiacMap = (function () {
       color: "#c084fc", levelCount: 24, startNum: 49, timeSec: 360, subtlety: 0.48, sneakyCount: 1, freeHints: 2,
       desc: "Subtle color shifts, twilight atmosphere variants, and clever mirror patches.",
       criteria: [
-        { type: "worldClears", worldId: "p2", target: 8, label: "Beat 8 levels in Twilight Orbit" },
+        { type: "worldClears", worldId: "p2", target: 24, label: "Clear all 24 levels in Twilight Orbit" },
         { type: "virgoStars", target: 36, label: "Earn 36 Virgo Stars" },
         { type: "spendEnergy", target: 3, label: "Channel 3 ⚡ Energy to open gate" },
         { type: "waitAfterPrev", prevWorld: "p2", waitMs: 10 * 60 * 1000, label: "Wait 10m after Twilight Orbit opens" }
@@ -2397,7 +2410,7 @@ window.SGZodiacMap = (function () {
       color: "#f472b6", levelCount: 24, startNum: 73, timeSec: 330, subtlety: 0.65, sneakyCount: 1, freeHints: 2,
       desc: "Sharp-eyed trials through eclipse-tinted canopies. Unlocks the Starborn race!",
       criteria: [
-        { type: "worldClears", worldId: "p3", target: 10, label: "Beat 10 levels in Nebula Ring" },
+        { type: "worldClears", worldId: "p3", target: 24, label: "Clear all 24 levels in Nebula Ring" },
         { type: "virgoStars", target: 65, label: "Earn 65 Virgo Stars" },
         { type: "achCount", target: 12, label: "Earn 12 Achievements" },
         { type: "waitAfterPrev", prevWorld: "p3", waitMs: 15 * 60 * 1000, label: "Wait 15m after Nebula Ring opens" }
@@ -2408,7 +2421,7 @@ window.SGZodiacMap = (function () {
       color: "#fbbf24", levelCount: 24, startNum: 97, timeSec: 300, subtlety: 0.78, sneakyCount: 1, freeHints: 2,
       desc: "Astraea's final sanctuary trials. Complete Planet V to claim the Virgo Sovereign Wings!",
       criteria: [
-        { type: "worldClears", worldId: "p4", target: 12, label: "Beat 12 levels in Eclipse Core" },
+        { type: "worldClears", worldId: "p4", target: 24, label: "Clear all 24 levels in Eclipse Core" },
         { type: "virgoStars", target: 105, label: "Earn 105 Virgo Stars" },
         { type: "perfectRuns", target: 6, label: "Complete 6 Perfect 3-Star Runs" }
       ]
@@ -2811,6 +2824,51 @@ window.SGSystems = (function () {
     return { clears: c, stars: s, total: lvls.length };
   }
 
+  // ===== STRICT LEVEL PROGRESSION =====
+  // A level is playable only if it was already cleared (>=1 star, replay allowed) or the level
+  // before it in the same world is cleared. The first level of a planet also needs the previous
+  // planet's final level cleared. Sunlit Breeze is sequential within itself.
+  const MAIN_ORDER = ["p1", "p2", "p3", "p4", "p5"];
+  function isCleared(levelId) {
+    const rec = state.cleared[levelId];
+    return !!(rec && (rec.stars || 0) >= 1);
+  }
+  function getLevelLock(level) {
+    if (!level) return { locked: true, reason: "Level unavailable" };
+    const Z = window.SGZodiacMap;
+    const world = Z.VIRGO_WORLDS.find((w) => w.id === level.worldId);
+    if (world && !evaluateWorld(world).unlocked) return { locked: true, reason: world.name + " is still locked" };
+    if (isCleared(level.id)) return { locked: false };
+    const list = Z.getLevelsForWorld(level.worldId);
+    if (level.idxInWorld > 1) {
+      const prev = list[level.idxInWorld - 2];
+      if (prev && !isCleared(prev.id)) return { locked: true, reason: "Clear " + prev.label + " first", prev };
+      return { locked: false };
+    }
+    const mi = MAIN_ORDER.indexOf(level.worldId);
+    if (mi > 0) {
+      const prevList = Z.getLevelsForWorld(MAIN_ORDER[mi - 1]);
+      const prev = prevList[prevList.length - 1];
+      if (prev && !isCleared(prev.id)) return { locked: true, reason: "Clear " + prev.label + " first", prev };
+    }
+    return { locked: false };
+  }
+  function getNextPlayableLevel() {
+    const Z = window.SGZodiacMap;
+    const order = MAIN_ORDER.concat(["breeze"]);
+    let lastUnlocked = null;
+    for (const wid of order) {
+      const world = Z.VIRGO_WORLDS.find((w) => w.id === wid);
+      if (!world || !evaluateWorld(world).unlocked) continue;
+      for (const lv of Z.getLevelsForWorld(wid)) {
+        if (getLevelLock(lv).locked) continue;
+        lastUnlocked = lv;
+        if (!isCleared(lv.id)) return lv;
+      }
+    }
+    return lastUnlocked || Z.getLevelById("v_1");
+  }
+
   function isStarbornUnlocked() {
     return getVirgoStars() >= 60 || !!state.unlockedWorlds.p4;
   }
@@ -3179,7 +3237,7 @@ window.SGSystems = (function () {
     getState: () => state,
     save, load,
     tickEnergy, spendEnergy, addEnergy,
-    getVirgoStars, getWorldClears, isStarbornUnlocked,
+    getVirgoStars, getWorldClears, isStarbornUnlocked, getLevelLock, getNextPlayableLevel, isCleared,
     getAchievementsSummary, claimAchievement,
     evaluateWorld, tryUnlockWorld,
     isCosmeticUnlocked, recordLevelResult, renderAvatar, getCosmeticPreview
@@ -3910,7 +3968,7 @@ window.SGAdsLegal = (function () {
         '<div class="sg-virgo-banner">' +
           '<div class="sg-virgo-banner-inner">' +
             '<div><h3>♍ Virgo · Celestial Rainforest</h3><p class="sg-sub" style="color:#d6f5ee">Planet I Easy → Planet V Master</p></div>' +
-            '<button class="sg-btn sg-btn-primary" id="btnQuickPlay" style="padding:8px 13px;font-size:12px">▶ Play Lv 1</button>' +
+            '<button class="sg-btn sg-btn-primary" id="btnQuickPlay" style="padding:8px 13px;font-size:12px">▶ Play ' + (function () { const n = SYS.getNextPlayableLevel(); return n.isComeback ? n.label : "Lv " + n.globalNum; })() + '</button>' +
           '</div>' +
         '</div>' +
         '<div class="sg-world-tabs" id="worldTabs">' +
@@ -3929,14 +3987,16 @@ window.SGAdsLegal = (function () {
               levels.map((lv) => {
                 const rec = st.cleared[lv.id];
                 const stars = rec ? rec.stars : 0;
+                const lock = SYS.getLevelLock(lv);
                 const sTxt = "★".repeat(stars) + "☆".repeat(3 - stars);
-                return '<div class="sg-lvl-tile" data-lvid="' + lv.id + '">' +
+                return '<div class="sg-lvl-tile' + (lock.locked ? " locked" : "") + '" data-lvid="' + lv.id + '"' + (lock.locked ? ' data-lock="' + lock.reason + '" aria-disabled="true"' : "") + '>' +
+                  (lock.locked ? '<span class="sg-lvl-lock">🔒</span>' : "") +
                   '<div class="sg-lvl-thumb" style="background-image:url(\'' + lv.thumb + '\')">' +
                     '<span class="sg-lvl-num">' + lv.label + '</span>' +
                   '</div>' +
                   '<div class="sg-lvl-meta">' +
                     '<span class="sg-lvl-sc">' + lv.sceneShort + '</span>' +
-                    '<span class="sg-stars-row">' + sTxt + '</span>' +
+                    '<span class="sg-stars-row">' + (lock.locked ? "Locked" : sTxt) + '</span>' +
                   '</div>' +
                 '</div>';
               }).join("") +
@@ -4044,10 +4104,15 @@ window.SGAdsLegal = (function () {
       b.onclick = () => { ui.selectedWorldId = b.dataset.wid; renderMapTab(); };
     });
     el.main.querySelectorAll("[data-lvid]").forEach((t) => {
-      t.onclick = () => launchLevel(ZM.getLevelById(t.dataset.lvid));
+      t.onclick = () => {
+        const lv = ZM.getLevelById(t.dataset.lvid);
+        const lock = SYS.getLevelLock(lv);
+        if (lock.locked) { showToast("🔒 " + lock.reason, 1800); return; }
+        launchLevel(lv);
+      };
     });
     const qp = el.main.querySelector("#btnQuickPlay");
-    if (qp) qp.onclick = () => launchLevel(ZM.getLevelById("v_1"));
+    if (qp) qp.onclick = () => launchLevel(SYS.getNextPlayableLevel());
     const ulBtn = el.main.querySelector("#btnUnlockWorld");
     if (ulBtn) ulBtn.onclick = () => {
       const res = SYS.tryUnlockWorld(curW);
@@ -4369,7 +4434,8 @@ window.SGAdsLegal = (function () {
   }
 
   function spawnFoundMarker(diff) {
-    if (play.room && play.room.overlay) play.room.overlay.markFound(diff);
+    if (play.room && play.room.markFound) play.room.markFound(diff);
+    else if (play.room && play.room.overlay) play.room.overlay.markFound(diff);
     const W = play.room.canvasA.width, H = play.room.canvasA.height;
     (diff.regions && diff.regions.length ? diff.regions : [null]).forEach((r) => {
       const u = r ? (((r.cx / W) % 1) + 1) % 1 : diff.uB;
@@ -4563,7 +4629,12 @@ window.SGAdsLegal = (function () {
       ov.parentNode.removeChild(ov);
       if (won) {
         const list = ZM.getLevelsForWorld(play.level.worldId);
-        const next = list[play.level.idxInWorld] || play.level;
+        let next = list[play.level.idxInWorld];
+        if (!next || SYS.getLevelLock(next).locked) {
+          const cand = SYS.getNextPlayableLevel();
+          if (cand && cand.id !== play.level.id && !SYS.getLevelLock(cand).locked) next = cand;
+          else { goMap(); if (!next) showToast("♍ All levels in this world cleared!"); else showToast("🔒 " + SYS.getLevelLock(next).reason, 2000); return; }
+        }
         launchLevel(next);
       } else {
         launchLevel(play.level);
@@ -4663,6 +4734,8 @@ window.SGAdsLegal = (function () {
     resizeRenderer();
 
     play.level = level;
+    play.loading = true;
+    const loadToken = (play.loadToken = (play.loadToken || 0) + 1);
     play.foundIds = new Set();
     play.sparkles = [];
     play.timerSec = level.timeSec;
@@ -4679,7 +4752,10 @@ window.SGAdsLegal = (function () {
     clearHint();
 
     const keys = ZM.getSelectedKeysForLevel(level);
-    play.room = await PANO.buildPanoramaRoom(level.sceneId, keys, level.variantIdx, level.subtlety);
+    const builtRoom = await PANO.buildPanoramaRoom(level.sceneId, keys, level.variantIdx, level.subtlety);
+    if (loadToken !== play.loadToken) return; // a newer level start superseded this one
+    play.room = builtRoom;
+    play.loading = false;
     play.active = true;
     play.lastTs = performance.now();
     updatePlayHud();
@@ -4689,6 +4765,12 @@ window.SGAdsLegal = (function () {
   }
 
   function launchLevel(level, bypassEnergy) {
+    const lock = SYS.getLevelLock(level);
+    if (lock.locked) {
+      showToast("🔒 " + lock.reason, 1800);
+      if (!play.active) { ui.tab = "map"; renderCurrentTab(); }
+      return;
+    }
     if (!bypassEnergy && level.energyCost > 0) {
       if (!SYS.spendEnergy(level.energyCost)) {
         openEnergyModal();
@@ -4708,7 +4790,7 @@ window.SGAdsLegal = (function () {
   let dragStart = null, movedDist = 0, pinchStartDist = 0, pinchStartFov = 62;
 
   el.canvas.addEventListener("pointerdown", (e) => {
-    el.canvas.setPointerCapture(e.pointerId);
+    try { el.canvas.setPointerCapture(e.pointerId); } catch (err) { /* capture unsupported for this pointer; tap tracking still works */ }
     activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (activePointers.size === 1) {
       dragStart = { lastX: e.clientX, lastY: e.clientY, t: performance.now() };
@@ -4783,7 +4865,7 @@ window.SGAdsLegal = (function () {
 
   // ===== AUTOMATED QC HARNESS (window.__SG_TEST__) =====
   window.__SG_TEST__ = {
-    getState: () => ({ playing: play.active, tab: ui.tab, found: play.foundIds.size, total: play.room ? play.room.diffs.length : 0, levelId: play.level ? play.level.id : null }),
+    getState: () => ({ playing: play.active, tab: ui.tab, found: play.foundIds.size, total: play.room ? play.room.diffs.length : 0, levelId: play.level ? play.level.id : null, scene: play.room && play.room.meta ? play.room.meta.id : null, loading: !!play.loading }),
     openTab: (t) => { ui.tab = t; renderCurrentTab(); },
     startLevelId: async (id) => { const lv = ZM.getLevelById(id); await enterLevelNow(lv); },
     setCamera: (yaw, pitch, fov) => {
