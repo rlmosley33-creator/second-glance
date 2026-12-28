@@ -2354,6 +2354,118 @@ window.SGPanoEngine = (function () {
       d.posA = E.uvToWorld3D(d.uA, d.vA, 0.15);
       d.posB = E.uvToWorld3D(d.uB, d.vB, 0.15);
     });
+    // Difficulty ramp: keep only the keep-count most prominent differences of this level and
+    // paint every other difference back to Scene A, so Scene B shows exactly the active set.
+    (function applyActiveDiffSubset() {
+      const keep = E._activeDiffCount | 0;
+      const diffs = room.diffs;
+      if (!keep || keep >= diffs.length) { room.baseDiffCount = diffs.length; return; }
+      const ctxA2 = extA.getContext("2d", { willReadFrequently: true });
+      const ctxB2 = extB.getContext("2d", { willReadFrequently: true });
+      const imgA = ctxA2.getImageData(0, 0, W, H);
+      const imgB = ctxB2.getImageData(0, 0, W, H);
+      const A = imgA.data, B = imgB.data;
+      const N = W * H;
+      // owner: diff index + 1 for each changed pixel (>10, same threshold as computeMasks)
+      const owner = new Int16Array(N);
+      const delta = new Uint8Array(N);
+      for (let i = 0, p = 0; i < N; i++, p += 4) {
+        const d = Math.max(Math.abs(A[p] - B[p]), Math.abs(A[p + 1] - B[p + 1]), Math.abs(A[p + 2] - B[p + 2]));
+        delta[i] = d;
+      }
+      const idxOf = (xu, y) => {
+        let x = Math.floor(xu);
+        x = ((x % W) + W) % W;
+        if (y < 0 || y >= H) return -1;
+        return y * W + x;
+      };
+      diffs.forEach((d, k) => {
+        (d.maskPixels || []).forEach(([xu, y]) => { const i = idxOf(xu, y); if (i >= 0) owner[i] = k + 1; });
+      });
+      // Prominence: changed area x average visible change (clear, large changes first)
+      const score = diffs.map((d, k) => {
+        let n = 0, sum = 0;
+        (d.maskPixels || []).forEach(([xu, y]) => { const i = idxOf(xu, y); if (i >= 0) { n++; sum += delta[i]; } });
+        return { k, n, s: n * (n ? sum / n : 0) };
+      });
+      const order = score.slice().sort((a, b) => (b.s - a.s) || (b.n - a.n) || (a.k - b.k));
+      const active = new Set(order.slice(0, keep).map((o) => o.k));
+      // Label every changed pixel: owned pixels keep their diff; unowned changed pixels
+      // (soft fringes, tiny fragments) take the label of the nearest owned pixel.
+      const label = new Int16Array(N);
+      const queue = new Int32Array(N);
+      let qn = 0;
+      for (let i = 0; i < N; i++) {
+        if (owner[i]) { label[i] = owner[i]; queue[qn++] = i; }
+      }
+      for (let qi = 0; qi < qn; qi++) {
+        const cur = queue[qi];
+        const cx = cur % W, cy = (cur - cx) / W;
+        const lab = label[cur];
+        for (let dy = -1; dy <= 1; dy++) {
+          const yy = cy + dy; if (yy < 0 || yy >= H) continue;
+          for (let dx = -1; dx <= 1; dx++) {
+            if (!dx && !dy) continue;
+            const xx = ((cx + dx) % W + W) % W;
+            const ni = yy * W + xx;
+            if (label[ni] || delta[ni] <= 2) continue;
+            label[ni] = lab;
+            queue[qn++] = ni;
+          }
+        }
+      }
+      let restored = 0;
+      for (let i = 0; i < N; i++) {
+        if (!label[i]) continue;
+        if (active.has(label[i] - 1)) continue;
+        const p = i * 4;
+        B[p] = A[p]; B[p + 1] = A[p + 1]; B[p + 2] = A[p + 2];
+        restored++;
+      }
+      ctxB2.putImageData(imgB, 0, 0);
+      // Drop inactive differences and their tap volumes
+      const keepDiffs = [], keepHit = [], keepHitA = [];
+      diffs.forEach((d, k) => {
+        const hm = room.hitMeshes && room.hitMeshes[k];
+        const hmA = room.hitMeshesA && room.hitMeshesA[k];
+        if (active.has(k)) {
+          keepDiffs.push(d);
+          if (hm) keepHit.push(hm);
+          if (hmA) keepHitA.push(hmA);
+        } else {
+          if (hm && hm.parent) hm.parent.remove(hm);
+          if (hmA && hmA.parent) hmA.parent.remove(hmA);
+        }
+      });
+      keepDiffs.forEach((d, i) => { d.id = i; });
+      room.baseDiffCount = diffs.length;
+      room.restoredPixels = restored;
+      room.activeKeys = keepDiffs.map((d) => d.key);
+      room.diffs = keepDiffs;
+      if (room.hitMeshes) room.hitMeshes = keepHit;
+      if (room.hitMeshesA) room.hitMeshesA = keepHitA;
+      // refreshed masks for the active set on the cleaned Scene B
+      computeMasks(extA, extB, room.diffs);
+      room.diffs.forEach((d) => {
+        const regs = d.regions || [];
+        if (!regs.length) return;
+        const toUV = (r) => [(((r.cx / W) % 1) + 1) % 1, (r.cy + 0.5) / H];
+        if (d.type === "move" && regs.length === 2) {
+          const [ua, va] = toUV(regs[0]);
+          const [ub, vb] = toUV(regs[1]);
+          d.uA = ua; d.vA = va; d.uB = ub; d.vB = vb;
+        } else {
+          const [u, v] = toUV(d.maskAll);
+          d.uA = u; d.vA = v; d.uB = u; d.vB = v;
+        }
+        d.posA = E.uvToWorld3D(d.uA, d.vA, 0.15);
+        d.posB = E.uvToWorld3D(d.uB, d.vB, 0.15);
+      });
+      [room.sceneA, room.sceneB].forEach((sc) => sc.traverse((o) => {
+        if (o.isMesh && o.material && o.material.map) o.material.map.needsUpdate = true;
+      }));
+    })();
+
     buildOutlines(room);
     if (worldId === "forest") expandOutlinesToChanges(room);
 
@@ -2727,6 +2839,17 @@ window.SGZodiacMap = (function () {
     "forest_pool_0", "forest_pool_2", "forest_pool_3", "forest_pool_5"
   ];
 
+  // Difficulty ramp per sign (Rory): Levels 1-5 show 10 differences, Levels 6-10 show 15,
+  // Levels 11+ show the full 20. The level is still BUILT from its usual 20 differences
+  // (baseDiffCount); the engine then keeps the most prominent diffCount of them and
+  // restores every other one back to Scene A, so Scene B never shows an un-tappable change.
+  function diffCountForLevel(globalNum, isComeback) {
+    if (isComeback) return 20;
+    if (globalNum <= 5) return 10;
+    if (globalNum <= 10) return 15;
+    return 20;
+  }
+
   function getLevelsForWorld(worldId) {
     const w = VIRGO_WORLDS.find((x) => x.id === worldId);
     if (!w) return [];
@@ -2755,7 +2878,8 @@ window.SGZodiacMap = (function () {
         sceneShort: sceneObj.short,
         thumb: sceneObj.thumb,
         variantIdx,
-        diffCount: 20,
+        diffCount: diffCountForLevel(globalNum, !!w.isComeback),
+        baseDiffCount: 20,
         timeSec,
         subtlety,
         sneakyCount: w.sneakyCount,
@@ -2794,7 +2918,7 @@ window.SGZodiacMap = (function () {
       if (sneaky.length) picked.push(sneaky[0]);
     }
     for (const c of pool) {
-      if (picked.length >= (level.diffCount || 20)) break;
+      if (picked.length >= (level.baseDiffCount || 20)) break;
       if (!picked.some((p) => p.key === c.key)) picked.push(c);
     }
     return picked.map((c) => c.key);
@@ -2809,7 +2933,8 @@ window.SGZodiacMap = (function () {
     LV1_EXACT_KEYS,
     getLevelsForWorld,
     getLevelById,
-    getSelectedKeysForLevel
+    getSelectedKeysForLevel,
+    diffCountForLevel
   };
 })();
 
@@ -2819,6 +2944,10 @@ window.SGSystems = (function () {
   const SAVE_KEY = "sg_full_save_v1";
   const ENERGY_MAX = 5;
   const ENERGY_REGEN_MS = 12 * 60 * 1000; // 12 min per energy
+
+  // TESTING ONLY: when true, every race, skin tone, Lumi skin and cosmetic is owned and equippable.
+  // Flip back to false to restore the normal unlock progression.
+  const UNLOCK_ALL_TEST_COSMETICS = true;
 
   // ===== 1. RACES & SKIN TONES =====
   const RACES = [
@@ -2927,6 +3056,27 @@ window.SGSystems = (function () {
     COSMETICS[cat.id] = arr;
   });
 
+  // Season 1 duel exclusives are preview-only in the Duels tab. While the test flag is on,
+  // they are also listed in the Avatar wardrobe so they can be equipped and previewed.
+  if (UNLOCK_ALL_TEST_COSMETICS) {
+    const duelItems = [
+      { id: "wings_duel_s1", cat: "wings", name: "Season 1 Sovereign Duelist Wings", tierIdx: 7, rarity: "Mythic" },
+      { id: "crowns_duel_s1", cat: "crowns", name: "Rivalry Nova Halo", tierIdx: 6, rarity: "Legendary" },
+      { id: "auras_duel_s1", cat: "auras", name: "Mirror-Breaker Aura", tierIdx: 5, rarity: "Epic" }
+    ];
+    duelItems.forEach((d) => {
+      const item = {
+        id: d.id, cat: d.cat, signId: "duel", signName: "Duels", signSymbol: "⚔️",
+        color: "#fbbf24", tierIdx: d.tierIdx, rarity: d.rarity, name: d.name + " (Duel Exclusive)",
+        motif: d.name, starter: false, isSignExclusive: false, isDuelExclusive: true,
+        reqType: "duel", reqVal: 0, priceCoins: 0, priceGems: 0, animated: true,
+        unlockText: "Season 1 Duels exclusive"
+      };
+      if (COSMETICS[d.cat]) COSMETICS[d.cat].push(item);
+      ALL_COSMETIC_BY_ID[d.id] = item;
+    });
+  }
+
   // ===== 3. LUMI COMPANION SKINS (Cosmetic Only) =====
   const LUMI_SKINS = [
     { id: "lumi_classic",  name: "Star-Fox Lumi",      color: "#5eead4", accent: "#fde047", free: true,  desc: "Lumi's classic iridescent teal-and-stardust form.", unlockText: "Default Companion" },
@@ -2940,6 +3090,10 @@ window.SGSystems = (function () {
     { id: "lumi_prism",    name: "Prism Aurora Lumi",  color: "#22d3ee", accent: "#f472b6", priceGems: 180,  desc: "Shifting aurora borealis luminescence.", unlockText: "180 Gems or 30 Achievements" },
     { id: "lumi_virgo",    name: "Virgo Sovereign Lumi",color: "#fde047", accent: "#5eead4", exclusive: true, desc: "Crowned in Spica's golden star-wreath.", unlockText: "Complete all 120 Virgo Levels" }
   ];
+
+  if (UNLOCK_ALL_TEST_COSMETICS) {
+    LUMI_SKINS.push({ id: "lumi_duel_s1", name: "Star-Duelist Lumi", color: "#c084fc", accent: "#f0abfc", exclusive: true, desc: "Season 1 duel-exclusive companion coat.", unlockText: "Season 1 Duels exclusive" });
+  }
 
   // ===== 4. 66 ACHIEVEMENTS =====
   const ACHIEVEMENTS = [];
@@ -3161,6 +3315,7 @@ window.SGSystems = (function () {
   }
 
   function isStarbornUnlocked() {
+    if (UNLOCK_ALL_TEST_COSMETICS) return true;
     return getVirgoStars() >= 60 || !!state.unlockedWorlds.p4;
   }
 
@@ -3268,6 +3423,7 @@ window.SGSystems = (function () {
   }
 
   function isCosmeticUnlocked(item) {
+    if (UNLOCK_ALL_TEST_COSMETICS) return true;
     if (item.starter || state.ownedCosmetics[item.id]) return true;
     const clears = Object.keys(state.cleared).length;
     const stars = getVirgoStars();
@@ -3531,7 +3687,9 @@ window.SGSystems = (function () {
     getVirgoStars, getWorldClears, isStarbornUnlocked, getLevelLock, getNextPlayableLevel, isCleared,
     getAchievementsSummary, claimAchievement,
     evaluateWorld, tryUnlockWorld,
-    isCosmeticUnlocked, recordLevelResult, renderAvatar, getCosmeticPreview
+    isCosmeticUnlocked, recordLevelResult, renderAvatar, getCosmeticPreview,
+    UNLOCK_ALL_TEST_COSMETICS,
+    isLumiUnlocked: (sk) => UNLOCK_ALL_TEST_COSMETICS || !!(sk && (sk.free || state.ownedLumi[sk.id]))
   };
 })();
 
@@ -4496,15 +4654,15 @@ window.SGAdsLegal = (function () {
       '</div>' +
       '<div class="sg-card">' +
         '<div class="sg-cat-row">' +
-          SYS.CATEGORIES.map((c) => '<button class="sg-world-tab ' + (ui.avCat === c.id ? "active" : "") + '" data-cat="' + c.id + '">' + c.icon + ' ' + c.name + ' (104)</button>').join("") +
+          SYS.CATEGORIES.map((c) => '<button class="sg-world-tab ' + (ui.avCat === c.id ? "active" : "") + '" data-cat="' + c.id + '">' + c.icon + ' ' + c.name + ' (' + (SYS.COSMETICS[c.id] || []).length + ')</button>').join("") +
         '</div>' +
         '<div class="sg-cat-row">' +
-          [["all","All (104)"],["virgo","♍ Virgo"],["excl","👑 Sign Exclusives"],["owned","Unlocked"]].map(([k, lbl]) =>
+          [["all","All (" + items.length + ")"],["virgo","♍ Virgo"],["excl","👑 Sign Exclusives"],["owned","Unlocked"]].map(([k, lbl]) =>
             '<button class="sg-pill-btn" style="' + (ui.avFilter===k ? "border-color:#fbbf24;color:#fbbf24" : "") + '" data-flt="' + k + '">' + lbl + '</button>'
           ).join("") +
         '</div>' +
         '<div class="sg-cos-grid">' +
-          filtered.slice(0, 48).map((it) => {
+          filtered.map((it) => {
             const unl = SYS.isCosmeticUnlocked(it);
             const eq = st.avatar[it.cat] === it.id;
             const pv = SYS.getCosmeticPreview(it);
@@ -4529,7 +4687,7 @@ window.SGAdsLegal = (function () {
         '<div class="sg-sec-head"><h3>🦊 Lumi Companion Skins</h3><span class="sg-sub">Cosmetic Only</span></div>' +
         '<div class="sg-cos-grid" style="max-height:200px">' +
           SYS.LUMI_SKINS.map((sk) => {
-            const own = sk.free || !!st.ownedLumi[sk.id];
+            const own = SYS.isLumiUnlocked(sk);
             const eq = st.avatar.lumi === sk.id;
             return '<div class="sg-cos-card ' + (eq ? "equipped" : "") + '">' +
               '<div class="sg-cos-swatch" style="background:linear-gradient(90deg,' + sk.color + ',' + sk.accent + ')"></div>' +
@@ -4622,7 +4780,7 @@ window.SGAdsLegal = (function () {
         '<h3>🦊 Lumi Cosmetic Skins</h3>' +
         '<div class="sg-cos-grid">' +
           lumiOffer.map((sk) => {
-            const own = !!st.ownedLumi[sk.id];
+            const own = SYS.isLumiUnlocked(sk);
             const priceTxt = sk.priceCoins ? ("🪙 " + sk.priceCoins) : ("💎 " + sk.priceGems);
             return '<div class="sg-cos-card">' +
               '<div class="sg-cos-swatch" style="background:linear-gradient(90deg,' + sk.color + ',' + sk.accent + ')"></div>' +
@@ -4703,7 +4861,7 @@ window.SGAdsLegal = (function () {
   function clampPitch(p) { const b = pitchBounds(); return Math.max(b.down, Math.min(b.up, p)); }
 
   function updatePlayHud() {
-    const total = play.room ? play.room.diffs.length : 20;
+    const total = play.room ? play.room.diffs.length : ((play.level && play.level.diffCount) || 20);
     const f = play.foundIds.size;
     el.hudFound.textContent = "Found " + f + "/" + total + " · " + (total - f) + " left";
     el.hudTimer.textContent = "⏱ " + fmtTime(play.timerSec);
@@ -4943,7 +5101,7 @@ window.SGAdsLegal = (function () {
   function finishLevel(won) {
     play.active = false;
     cancelAnimationFrame(play.rafId);
-    const total = play.room ? play.room.diffs.length : 20;
+    const total = play.room ? play.room.diffs.length : ((play.level && play.level.diffCount) || 20);
     const res = SYS.recordLevelResult(play.level, {
       won,
       found: play.foundIds.size,
@@ -5108,7 +5266,9 @@ window.SGAdsLegal = (function () {
     clearHint();
 
     const keys = ZM.getSelectedKeysForLevel(level);
+    PANO._activeDiffCount = level.diffCount || 20;
     const builtRoom = await PANO.buildPanoramaRoom(level.sceneId, keys, level.variantIdx, level.subtlety);
+    PANO._activeDiffCount = 0;
     if (loadToken !== play.loadToken) return; // a newer level start superseded this one
     play.room = builtRoom;
     play.loading = false;
