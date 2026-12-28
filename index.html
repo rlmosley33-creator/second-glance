@@ -430,6 +430,119 @@ html, body {
   .hud-pill, .hud-btn { padding: 4px 10px; }
 }
 
+/* ===== HIGH-TIER CELESTIAL AVATAR STUDIO ===== */
+.sg-av-hero-card {
+  padding: 10px;
+  background: linear-gradient(180deg, rgba(16, 26, 58, 0.94), rgba(8, 13, 30, 0.96));
+  border: 1px solid rgba(94, 234, 212, 0.32);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+.sg-av-stage-wrap {
+  position: relative;
+  width: 100%;
+  border-radius: 16px;
+  overflow: hidden;
+  border: 1.5px solid rgba(251, 191, 36, 0.42);
+  box-shadow: 0 0 28px rgba(94, 234, 212, 0.16), inset 0 0 24px rgba(0, 0, 0, 0.55);
+  background: #060916;
+  aspect-ratio: 680 / 720;
+  max-height: 390px;
+  margin: 0 auto 10px;
+}
+.sg-av-stage-canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: cover;
+}
+.sg-av-badge-tl, .sg-av-badge-tr, .sg-av-badge-br {
+  position: absolute;
+  padding: 4px 9px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.4px;
+  backdrop-filter: blur(8px);
+  pointer-events: none;
+}
+.sg-av-badge-tl {
+  top: 9px; left: 9px;
+  background: rgba(8, 14, 34, 0.78);
+  border: 1px solid rgba(251, 191, 36, 0.45);
+  color: #fde68a;
+}
+.sg-av-badge-tr {
+  top: 9px; right: 9px;
+  background: rgba(8, 14, 34, 0.72);
+  border: 1px solid rgba(94, 234, 212, 0.45);
+  color: #5eead4;
+}
+.sg-av-badge-br {
+  bottom: 9px; right: 9px;
+  background: rgba(8, 14, 34, 0.78);
+  border: 1px solid rgba(94, 234, 212, 0.35);
+  color: #e2e8f0;
+}
+.sg-av-controls { display: flex; flex-direction: column; gap: 10px; }
+.sg-race-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 7px; }
+.sg-race-card {
+  display: flex; align-items: center; gap: 7px; padding: 6px;
+  border-radius: 12px; border: 1px solid rgba(148, 163, 184, 0.25);
+  background: rgba(12, 20, 44, 0.85); color: #e2e8f0; cursor: pointer; text-align: left;
+  transition: border-color 0.15s, background 0.15s, transform 0.12s;
+}
+.sg-race-card.active {
+  border-color: #5eead4;
+  background: linear-gradient(135deg, rgba(94, 234, 212, 0.16), rgba(56, 189, 248, 0.10));
+  box-shadow: 0 0 12px rgba(94, 234, 212, 0.22);
+}
+.sg-race-thumb {
+  width: 34px; height: 38px; border-radius: 8px; object-fit: cover; object-position: 50% 18%;
+  background: #070b1a; border: 1px solid rgba(255,255,255,0.12); flex-shrink: 0;
+}
+.sg-race-meta { display: flex; flex-direction: column; min-width: 0; }
+.sg-race-meta strong { font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sg-race-meta span { font-size: 9px; color: var(--muted); }
+.sg-tone-bar {
+  background: rgba(9, 15, 34, 0.72); border: 1px solid rgba(148, 163, 184, 0.18);
+  border-radius: 12px; padding: 8px 10px;
+}
+.sg-tone-head {
+  display: flex; justify-content: space-between; align-items: center;
+  font-size: 11px; color: var(--muted); margin-bottom: 6px;
+}
+.sg-tone-head strong { color: #fde68a; font-weight: 700; }
+.sg-tone-row { display: flex; flex-wrap: wrap; gap: 7px; }
+.sg-tone-dot {
+  width: 24px; height: 24px; border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.22); cursor: pointer;
+  transition: transform 0.12s, box-shadow 0.15s;
+}
+.sg-tone-dot.active {
+  border-color: #5eead4;
+  transform: scale(1.14);
+  box-shadow: 0 0 0 2px rgba(8, 14, 34, 0.9), 0 0 12px rgba(94, 234, 212, 0.85);
+}
+.sg-av-loadout { display: flex; flex-wrap: wrap; gap: 5px; }
+.sg-load-chip {
+  font-size: 10px; padding: 3px 8px; border-radius: 999px;
+  background: rgba(15, 23, 48, 0.85); border: 1px solid rgba(148, 163, 184, 0.22);
+  color: #cbd5e1;
+}
+.sg-cos-thumb {
+  width: 100%; height: 88px; border-radius: 10px; overflow: hidden;
+  display: flex; align-items: center; justify-content: center;
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  background: #070d20;
+  margin-bottom: 2px;
+}
+.sg-cos-thumb img {
+  max-width: 92%; max-height: 92%; object-fit: contain; display: block;
+}
+.sg-cos-thumb-cover {
+  background-size: cover; background-position: center;
+}
+
 </style>
 </head>
 <body>
@@ -3488,8 +3601,7 @@ window.SGSystems = (function () {
     return { stars, coins, gems, perfect, breezeUnlockedNow };
   }
 
-  // ===== 6. LIVE CELESTIAL AVATAR CANVAS RENDERER =====
-  // ===== 6. PAINTED ANIME-FANTASY CELESTIAL AVATAR RENDERER =====
+  // ===== 6. LIVE CELESTIAL AVATAR CANVAS RENDERER (AAA PAINTERLY + ANIMATED STAGE) =====
   const _avImgCache = {};
   const _avWaiters = new Set();
   function getAvImg(src) {
@@ -3499,20 +3611,66 @@ window.SGSystems = (function () {
     im._ready = false;
     im.onload = () => {
       im._ready = true;
-      _avWaiters.forEach((cv) => { if (cv && cv.isConnected) renderAvatar(cv); });
+      _avWaiters.forEach((cv) => { if (cv && cv.isConnected) renderAvatar(cv, cv._avOpts); });
     };
     im.src = src;
     _avImgCache[src] = im;
     return im;
   }
 
-  const BACKDROP_PANOS = [
-    "assets/pano_lotus_lake.webp",
-    "assets/pano_forest.webp",
-    "assets/pano_waterfall_grotto.webp",
-    "assets/pano_crystal_canopy.webp",
-    "assets/pano_temple_ruins.webp",
+  const BACKDROP_ARTS = [
+    "assets/avatar/bg_0.webp",
+    "assets/avatar/bg_1.webp",
+    "assets/avatar/bg_2.webp",
+    "assets/avatar/bg_3.webp",
+    "assets/avatar/bg_4.webp",
+    "assets/avatar/bg_5.webp"
   ];
+  const WING_ARTS = [
+    "assets/cos_wings_0.webp",
+    "assets/cos_wings_1.webp",
+    "assets/cos_wings_2.webp",
+    "assets/cos_wings_3.webp",
+    "assets/avatar/wings_4.webp",
+    "assets/avatar/wings_5.webp",
+    "assets/avatar/wings_6.webp",
+    "assets/avatar/wings_7.webp"
+  ];
+  const CROWN_ARTS = [
+    "assets/cos_crowns_0.webp",
+    "assets/cos_crowns_1.webp",
+    "assets/cos_crowns_2.webp",
+    "assets/cos_crowns_3.webp",
+    "assets/avatar/crown_4.webp",
+    "assets/avatar/crown_5.webp"
+  ];
+  const OUTFIT_ARTS = [
+    "assets/avatar/outfit_0.webp",
+    "assets/avatar/outfit_1.webp",
+    "assets/avatar/outfit_2.webp",
+    "assets/avatar/outfit_3.webp"
+  ];
+  const AURA_ARTS = [
+    "assets/cos_auras_0.webp",
+    "assets/cos_auras_1.webp",
+    "assets/cos_auras_2.webp",
+    "assets/cos_auras_3.webp",
+    "assets/avatar/aura_4.webp"
+  ];
+  const LUMI_ART_MAP = {
+    lumi_classic:  { img: "assets/avatar/lumi_0.webp", hue: 0,   sat: 1.05, glow: "#5eead4" },
+    lumi_dew:      { img: "assets/avatar/lumi_1.webp", hue: 0,   sat: 1.08, glow: "#34d399" },
+    lumi_lotus:    { img: "assets/avatar/lumi_2.webp", hue: 0,   sat: 1.06, glow: "#f472b6" },
+    lumi_wheat:    { img: "assets/avatar/lumi_3.webp", hue: 0,   sat: 1.08, glow: "#fbbf24" },
+    lumi_grotto:   { img: "assets/avatar/lumi_0.webp", hue: 26,  sat: 1.22, glow: "#38bdf8" },
+    lumi_amethyst: { img: "assets/avatar/lumi_4.webp", hue: 14,  sat: 1.12, glow: "#c084fc" },
+    lumi_eclipse:  { img: "assets/avatar/lumi_2.webp", hue: 185, sat: 0.52, glow: "#cbd5e1" },
+    lumi_comet:    { img: "assets/avatar/lumi_3.webp", hue: -22, sat: 1.26, glow: "#fb923c" },
+    lumi_prism:    { img: "assets/avatar/lumi_1.webp", hue: 46,  sat: 1.28, glow: "#22d3ee" },
+    lumi_virgo:    { img: "assets/avatar/lumi_3.webp", hue: 6,   sat: 1.16, glow: "#fde047" },
+    lumi_duel_s1:  { img: "assets/avatar/lumi_4.webp", hue: 0,   sat: 1.12, glow: "#c084fc" }
+  };
+
   const SIGN_HUE = {
     virgo: 0, taurus: 58, cancer: 148, pisces: 170, aries: -32, gemini: 32,
     leo: -14, libra: 292, sagittarius: 245, capricorn: 222, aquarius: 162, scorpio: 320, ophiuchus: 12
@@ -3522,76 +3680,82 @@ window.SGSystems = (function () {
     const n = parseInt(h.length === 3 ? h.split("").map((c) => c + c).join("") : h, 16);
     return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
   }
+  function itemHash(item) {
+    if (!item) return 0;
+    const s = String(item.id || "");
+    let h = (item.tierIdx || 0) * 3;
+    for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
+    return h;
+  }
   function getCosmeticPreview(item) {
-    if (!item) return { img: "assets/cos_wings_0.webp", hue: 0, mode: "screen" };
-    const t = Math.max(0, Math.min(3, (item.tierIdx || 0) % 4));
+    if (!item) return { img: WING_ARTS[0], hue: 0, mode: "screen" };
+    const t = item.tierIdx || 0;
+    const h = itemHash(item);
     const hue = SIGN_HUE[item.signId] || 0;
-    if (item.cat === "wings") return { img: "assets/cos_wings_" + t + ".webp", hue, mode: "screen" };
-    if (item.cat === "crowns") return { img: "assets/cos_crowns_" + t + ".webp", hue, mode: "screen" };
-    if (item.cat === "auras")  return { img: "assets/cos_auras_" + t + ".webp", hue, mode: "screen" };
-    if (item.cat === "backdrops") return { img: BACKDROP_PANOS[(item.tierIdx || 0) % BACKDROP_PANOS.length], hue, mode: "cover" };
-    return { img: "assets/av_" + (state.avatar.race || "human") + ".webp", hue, mode: "outfit" };
+    if (item.cat === "wings")     return { img: WING_ARTS[(t + (h % 2) * 4) % WING_ARTS.length], hue: Math.round(hue * 0.55), mode: "screen" };
+    if (item.cat === "crowns")    return { img: CROWN_ARTS[(t + (h % 3)) % CROWN_ARTS.length], hue: Math.round(hue * 0.45), mode: "screen" };
+    if (item.cat === "auras")     return { img: AURA_ARTS[(t + (h % 2)) % AURA_ARTS.length], hue: Math.round(hue * 0.65), mode: "screen" };
+    if (item.cat === "backdrops") return { img: BACKDROP_ARTS[(t + (h % 3)) % BACKDROP_ARTS.length], hue: Math.round(hue * 0.25), mode: "cover" };
+    if (item.cat === "outfits")   return { img: OUTFIT_ARTS[(t + (h % 2)) % OUTFIT_ARTS.length], hue: Math.round(hue * 0.45), mode: "alpha" };
+    return { img: "assets/av_" + (state.avatar.race || "human") + ".webp", hue, mode: "alpha" };
+  }
+  function getLumiPreview(sk) {
+    const id = typeof sk === "string" ? sk : (sk && sk.id) || "lumi_classic";
+    return LUMI_ART_MAP[id] || LUMI_ART_MAP.lumi_classic;
   }
 
-  // Tint painted portrait skin smoothly through av_<race>_skin.webp mask so all 10 free skin tones + Starborn hues work!
+  // Natural painterly skin-tone harmonization through av_<race>_skin.webp mask
   const _skinWork = document.createElement("canvas");
   const _tintWork = document.createElement("canvas");
-  function drawTintedPortrait(ctx, baseImg, maskImg, dx, dy, dw, dh, skinHex, outfitColor, isStarborn) {
+  function drawTintedPortrait(ctx, baseImg, maskImg, dx, dy, dw, dh, skinHex, isStarborn) {
     const tw = Math.max(120, Math.round(dw)), th = Math.max(120, Math.round(dh));
     _skinWork.width = tw; _skinWork.height = th;
     const sc = _skinWork.getContext("2d");
     sc.clearRect(0, 0, tw, th);
     sc.drawImage(baseImg, 0, 0, tw, th);
 
-    // Subtle outfit zodiac accent wash on lower torso (below y=62%)
-    if (outfitColor) {
-      sc.save();
-      sc.globalCompositeOperation = "source-atop";
-      const og = sc.createLinearGradient(0, th * 0.60, 0, th);
-      og.addColorStop(0, "rgba(0,0,0,0)");
-      og.addColorStop(0.28, outfitColor + "44");
-      og.addColorStop(1, outfitColor + "72");
-      sc.fillStyle = og;
-      sc.fillRect(0, th * 0.58, tw, th * 0.42);
-      sc.restore();
-    }
-
-    // Apply skin tone through painted skin mask (preserves painted shading, highlights, eyes & hair!)
     if (maskImg && maskImg._ready && skinHex) {
       _tintWork.width = tw; _tintWork.height = th;
       const tc = _tintWork.getContext("2d");
       tc.clearRect(0, 0, tw, th);
       tc.drawImage(baseImg, 0, 0, tw, th);
-      // Tint ONLY painted skin (face/neck/ears) using color + soft multiply, intersected with a soft center-face mask so hair stays crisp!
       const [r, g, b] = hexToRgb(skinHex);
       const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+
       tc.globalCompositeOperation = "color";
       tc.fillStyle = skinHex;
-      tc.globalAlpha = isStarborn ? 0.62 : 0.58;
+      tc.globalAlpha = isStarborn ? 0.66 : 0.62;
       tc.fillRect(0, 0, tw, th);
-      if (lum < 0.56 && !isStarborn) {
+
+      if (lum < 0.60 && !isStarborn) {
         tc.globalCompositeOperation = "multiply";
         tc.fillStyle = skinHex;
-        tc.globalAlpha = Math.min(0.46, (0.62 - lum) * 1.05);
+        tc.globalAlpha = Math.min(0.54, (0.68 - lum) * 1.15);
+        tc.fillRect(0, 0, tw, th);
+      } else if (lum > 0.80 && !isStarborn) {
+        tc.globalCompositeOperation = "screen";
+        tc.fillStyle = skinHex;
+        tc.globalAlpha = Math.min(0.18, (lum - 0.78) * 0.85);
         tc.fillRect(0, 0, tw, th);
       }
-      // Clip strictly to painted skin mask AND soft center-face oval (excludes outer hair)
+
+      // Clip cleanly to painted skin mask (face + neck + shoulders, excluding hair)
       tc.globalCompositeOperation = "destination-in";
       tc.globalAlpha = 1;
       tc.drawImage(maskImg, 0, 0, tw, th);
-      const fgrad = tc.createRadialGradient(tw * 0.50, th * 0.42, tw * 0.08, tw * 0.50, th * 0.44, tw * 0.27);
+      const fgrad = tc.createRadialGradient(tw * 0.50, th * 0.44, tw * 0.10, tw * 0.50, th * 0.46, tw * 0.34);
       fgrad.addColorStop(0, "rgba(255,255,255,1)");
-      fgrad.addColorStop(0.72, "rgba(255,255,255,0.92)");
+      fgrad.addColorStop(0.76, "rgba(255,255,255,0.94)");
       fgrad.addColorStop(1, "rgba(255,255,255,0)");
       tc.fillStyle = fgrad;
       tc.fillRect(0, 0, tw, th);
-      // Composite back onto portrait
+
       sc.drawImage(_tintWork, 0, 0);
     }
     ctx.drawImage(_skinWork, dx, dy, dw, dh);
   }
 
-  function drawOverlayScreen(ctx, img, dx, dy, dw, dh, hueDeg, alpha) {
+  function drawOverlayScreen(ctx, img, dx, dy, dw, dh, hueDeg, alpha, rotRad) {
     if (!img || !img._ready) return;
     ctx.save();
     ctx.globalCompositeOperation = "screen";
@@ -3599,81 +3763,239 @@ window.SGSystems = (function () {
     if (hueDeg && Math.abs(hueDeg) > 4) {
       try { ctx.filter = "hue-rotate(" + Math.round(hueDeg) + "deg) saturate(1.12)"; } catch (_) {}
     }
-    ctx.drawImage(img, dx, dy, dw, dh);
+    if (rotRad) {
+      ctx.translate(dx + dw * 0.5, dy + dh * 0.5);
+      ctx.rotate(rotRad);
+      ctx.drawImage(img, -dw * 0.5, -dh * 0.5, dw, dh);
+    } else {
+      ctx.drawImage(img, dx, dy, dw, dh);
+    }
     ctx.restore();
   }
 
-  function renderAvatar(canvas) {
+  // Deterministic cosmic starlight particles (zero per-frame allocations)
+  const _STARS = Array.from({ length: 28 }, (_, i) => ({
+    x: ((i * 73 + 19) % 100) / 100,
+    y: ((i * 41 + 11) % 100) / 100,
+    r: 1.0 + (i % 4) * 0.65,
+    sp: 0.6 + (i % 5) * 0.35,
+    ph: i * 1.17,
+    drift: 0.014 + (i % 3) * 0.008
+  }));
+
+  function renderAvatar(canvas, opts) {
     if (!canvas) return;
+    const o = opts || canvas._avOpts || {};
+    canvas._avOpts = o;
     _avWaiters.add(canvas);
     const ctx = canvas.getContext("2d");
     const W = canvas.width, H = canvas.height;
+    const t = o.t || 0;
+    const isHero = !!o.hero || W >= 360;
+    const showLumi = o.showLumi != null ? o.showLumi : isHero;
+
     const av = state.avatar;
-    const bd = ALL_COSMETIC_BY_ID[av.backdrops] || COSMETICS.backdrop[0];
-    const au = ALL_COSMETIC_BY_ID[av.auras] || COSMETICS.aura[0];
-    const wg = ALL_COSMETIC_BY_ID[av.wings] || COSMETICS.wings[0];
-    const of = ALL_COSMETIC_BY_ID[av.outfits] || COSMETICS.outfit[0];
-    const cr = ALL_COSMETIC_BY_ID[av.crowns] || COSMETICS.crown[0];
+    const bd = ALL_COSMETIC_BY_ID[av.backdrops] || COSMETICS.backdrops[0];
+    const au = ALL_COSMETIC_BY_ID[av.auras]     || COSMETICS.auras[0];
+    const wg = ALL_COSMETIC_BY_ID[av.wings]     || COSMETICS.wings[0];
+    const of = ALL_COSMETIC_BY_ID[av.outfits]   || COSMETICS.outfits[0];
+    const cr = ALL_COSMETIC_BY_ID[av.crowns]    || COSMETICS.crowns[0];
     const skin = SKIN_TONES.find((s) => s.id === av.skin) || SKIN_TONES[1];
     const race = (av.race === "dawnkin" || av.race === "starborn") ? av.race : "human";
     const isStarborn = race === "starborn";
     const skinHex = isStarborn ? (skin.starbornOnly ? skin.hex : "#8b6ce8") : skin.hex;
 
-    const baseImg = getAvImg("assets/av_" + race + ".webp");
-    const maskImg = getAvImg("assets/av_" + race + "_skin.webp");
-    const bgImg   = getAvImg(BACKDROP_PANOS[(bd.tierIdx || 0) % BACKDROP_PANOS.length]);
-    const auraImg = getAvImg("assets/cos_auras_" + ((au.tierIdx || 0) % 4) + ".webp");
-    const wingImg = getAvImg("assets/cos_wings_" + ((wg.tierIdx || 0) % 4) + ".webp");
-    const crwnImg = getAvImg("assets/cos_crowns_" + ((cr.tierIdx || 0) % 4) + ".webp");
+    const bdPv = getCosmeticPreview(bd);
+    const auPv = getCosmeticPreview(au);
+    const wgPv = getCosmeticPreview(wg);
+    const ofPv = getCosmeticPreview(of);
+    const crPv = getCosmeticPreview(cr);
+    const lmPv = getLumiPreview(av.lumi);
+
+    const baseImg   = getAvImg("assets/av_" + race + ".webp");
+    const maskImg   = getAvImg("assets/av_" + race + "_skin.webp");
+    const bgImg     = getAvImg(bdPv.img);
+    const auraImg   = getAvImg(auPv.img);
+    const wingImg   = getAvImg(wgPv.img);
+    const outfitImg = getAvImg(ofPv.img);
+    const crwnImg   = getAvImg(crPv.img);
+    const lumiImg   = showLumi ? getAvImg(lmPv.img) : null;
 
     ctx.clearRect(0, 0, W, H);
 
-    // 1. Painted Celestial Scene Backdrop + soft zodiac wash
+    // 1. Dedicated Painted Celestial Sanctuary Backdrop + gentle cosmic drift
     if (bgImg && bgImg._ready) {
-      const sx = ((bd.tierIdx || 0) * 610 + 180) % Math.max(1, bgImg.width - 700);
-      ctx.drawImage(bgImg, sx, 40, 700, Math.min(bgImg.height - 40, 860), 0, 0, W, H);
-      ctx.fillStyle = "rgba(6, 10, 26, 0.34)";
+      ctx.save();
+      if (bdPv.hue && Math.abs(bdPv.hue) > 4) {
+        try { ctx.filter = "hue-rotate(" + bdPv.hue + "deg) saturate(1.06)"; } catch (_) {}
+      }
+      const scale = 1.05;
+      const bw = W * scale, bh = H * scale;
+      const ox = (W - bw) * 0.5 + Math.sin(t * 0.35) * W * 0.012;
+      const oy = (H - bh) * 0.5 + Math.cos(t * 0.28) * H * 0.008;
+      ctx.drawImage(bgImg, ox, oy, bw, bh);
+      ctx.restore();
+      ctx.fillStyle = "rgba(6, 10, 26, 0.22)";
       ctx.fillRect(0, 0, W, H);
     } else {
-      const bg = ctx.createRadialGradient(W*0.5, H*0.42, W*0.06, W*0.5, H*0.5, W*0.72);
-      bg.addColorStop(0, bd.color + "55");
+      const bg = ctx.createRadialGradient(W * 0.5, H * 0.40, W * 0.06, W * 0.5, H * 0.5, W * 0.78);
+      bg.addColorStop(0, (bd.color || "#5eead4") + "55");
       bg.addColorStop(0.55, "#111b3a");
       bg.addColorStop(1, "#060916");
       ctx.fillStyle = bg;
       ctx.fillRect(0, 0, W, H);
     }
-    const wash = ctx.createRadialGradient(W*0.5, H*0.42, W*0.05, W*0.5, H*0.48, W*0.65);
-    wash.addColorStop(0, bd.color + "38");
-    wash.addColorStop(1, "rgba(4,7,18,0.52)");
-    ctx.fillStyle = wash;
+
+    // Soft atmospheric rim glow behind character
+    const rim = ctx.createRadialGradient(W * 0.5, H * 0.42, W * 0.04, W * 0.5, H * 0.46, W * 0.62);
+    rim.addColorStop(0, (au.color || "#5eead4") + "42");
+    rim.addColorStop(0.55, (bd.color || "#818cf8") + "18");
+    rim.addColorStop(1, "rgba(4,7,18,0.48)");
+    ctx.fillStyle = rim;
     ctx.fillRect(0, 0, W, H);
 
-    // 2. Painted Aura Halo (behind character)
-    drawOverlayScreen(ctx, auraImg, -W * 0.08, H * 0.02, W * 1.16, H * 0.88, SIGN_HUE[au.signId] || 0, 0.88);
+    // 2. Animated Rotating Cosmic Aura Halo (behind character)
+    const auScale = 1 + Math.sin(t * 1.55) * 0.025;
+    const auSize = Math.min(W, H) * 1.06 * auScale;
+    drawOverlayScreen(
+      ctx, auraImg,
+      (W - auSize) * 0.5, H * 0.42 - auSize * 0.5, auSize, auSize,
+      auPv.hue, 0.84 + Math.sin(t * 2.1) * 0.08, t * 0.14
+    );
 
-    // 3. Painted Wings (behind shoulders)
-    drawOverlayScreen(ctx, wingImg, -W * 0.14, H * 0.14, W * 1.28, H * 0.78, SIGN_HUE[wg.signId] || 0, 0.94);
+    // 3. Animated Breathing Painted Wings (behind shoulders)
+    const wBreath = 1 + Math.sin(t * 1.85) * 0.022;
+    const ww = W * 1.16 * wBreath;
+    const wh = ww * 0.92;
+    const wy = H * 0.11 + Math.sin(t * 1.85) * H * 0.006;
+    drawOverlayScreen(ctx, wingImg, (W - ww) * 0.5, wy, ww, wh, wgPv.hue, 0.96, 0);
 
-    // 4. Painted Anime-Fantasy Race Portrait with Live Skin-Mask Tinting
-    if (baseImg && baseImg._ready) {
-      const pw = W * 0.88;
-      const ph = pw * (baseImg.height / Math.max(1, baseImg.width));
-      const px = (W - pw) * 0.5;
-      const py = H - ph * 0.95;
-      drawTintedPortrait(ctx, baseImg, maskImg, px, py, pw, ph, skinHex, of.color, isStarborn);
+    // 4. Solar Eclipse Halo Crown renders behind head if crown_4
+    const isHaloCrown = crPv.img.indexOf("crown_4") >= 0;
+    if (isHaloCrown) {
+      const hw = W * 0.62;
+      drawOverlayScreen(ctx, crwnImg, (W - hw) * 0.5, H * 0.005, hw, hw, crPv.hue, 0.96, Math.sin(t * 0.7) * 0.04);
     }
 
-    // 5. Painted Crown / Halo (perched cleanly at hairline above brow!)
-    const cw = W * 0.54;
-    const ch = cw * 0.76;
-    drawOverlayScreen(ctx, crwnImg, (W - cw) * 0.5, H * 0.005, cw, ch, SIGN_HUE[cr.signId] || 0, 0.96);
+    // 5. Painted Race Portrait with Live Natural Skin-Tone Harmonization
+    const pw = W * (isHero ? 0.76 : 0.88);
+    let px = (W - pw) * 0.5;
+    let py = H * 0.06;
+    let ph = pw * 1.25;
+    if (baseImg && baseImg._ready) {
+      ph = pw * (baseImg.height / Math.max(1, baseImg.width));
+      px = (W - pw) * 0.5;
+      py = H - ph * 0.95;
+      // Subtle grounding glow behind portrait silhouette
+      ctx.save();
+      ctx.shadowColor = (au.color || "#5eead4") + "55";
+      ctx.shadowBlur = isHero ? 26 : 10;
+      drawTintedPortrait(ctx, baseImg, maskImg, px, py, pw, ph, skinHex, isStarborn);
+      ctx.restore();
+    }
 
-    // 6. Subtle vignette frame polish
-    const vig = ctx.createRadialGradient(W*0.5, H*0.48, W*0.36, W*0.5, H*0.5, W*0.72);
+    // 6. Painted Ornate Outfit / Shoulder Mantle Overlay (tailored to each race's shoulders)
+    if (outfitImg && outfitImg._ready) {
+      ctx.save();
+      const oScale = race === "dawnkin" ? 0.92 : (race === "starborn" ? 0.88 : 0.88);
+      const ow = pw * oScale;
+      const oh = ow * (outfitImg.height / Math.max(1, outfitImg.width));
+      const ox = (W - ow) * 0.5;
+      const oy = py + ph * (race === "starborn" ? 0.35 : (race === "dawnkin" ? 0.38 : 0.39));
+      if (ofPv.hue && Math.abs(ofPv.hue) > 4) {
+        try { ctx.filter = "hue-rotate(" + ofPv.hue + "deg) saturate(1.08)"; } catch (_) {}
+      }
+      ctx.shadowColor = "rgba(4, 8, 22, 0.72)";
+      ctx.shadowBlur = isHero ? 16 : 6;
+      ctx.shadowOffsetY = isHero ? 5 : 2;
+      ctx.globalAlpha = 0.96;
+      ctx.drawImage(outfitImg, ox, oy, ow, oh);
+      ctx.restore();
+    }
+
+    // 7. Painted Crown / Tiara (perched cleanly above the brow on each race's hairline!)
+    if (!isHaloCrown) {
+      const cw = pw * 0.45;
+      const ch = cw * 0.68;
+      const cy = py + ph * (race === "dawnkin" ? -0.028 : (race === "starborn" ? -0.045 : -0.032));
+      drawOverlayScreen(ctx, crwnImg, (W - cw) * 0.5, cy, cw, ch, crPv.hue, 0.98, 0);
+    }
+
+    // 8. Floating Animated Painted Lumi Companion (on Hero stage!)
+    if (showLumi && lumiImg && lumiImg._ready) {
+      const bob = Math.sin(t * 2.3) * H * 0.016;
+      const lw = W * 0.34;
+      const lh = lw * (lumiImg.height / Math.max(1, lumiImg.width));
+      const lx = W * 0.65;
+      const ly = H * 0.58 + bob;
+
+      // Soft magical aura behind Lumi
+      const lg = ctx.createRadialGradient(lx + lw * 0.5, ly + lh * 0.5, lw * 0.06, lx + lw * 0.5, ly + lh * 0.5, lw * 0.56);
+      lg.addColorStop(0, lmPv.glow + "66");
+      lg.addColorStop(0.55, lmPv.glow + "1e");
+      lg.addColorStop(1, "rgba(0,0,0,0)");
+      ctx.fillStyle = lg;
+      ctx.fillRect(lx - lw * 0.2, ly - lh * 0.2, lw * 1.4, lh * 1.4);
+
+      ctx.save();
+      if (lmPv.hue || lmPv.sat !== 1) {
+        try { ctx.filter = "hue-rotate(" + (lmPv.hue || 0) + "deg) saturate(" + (lmPv.sat || 1) + ")"; } catch (_) {}
+      }
+      ctx.shadowColor = lmPv.glow + "88";
+      ctx.shadowBlur = 16;
+      ctx.drawImage(lumiImg, lx, ly, lw, lh);
+      ctx.restore();
+    }
+
+    // 9. Twinkling Foreground Cosmic Stardust Particles (Hero stage)
+    if (isHero) {
+      ctx.save();
+      for (let i = 0; i < _STARS.length; i++) {
+        const s = _STARS[i];
+        const sy = ((s.y - t * s.drift) % 1 + 1) % 1;
+        const sx = s.x + Math.sin(t * s.sp + s.ph) * 0.016;
+        const tw = 0.25 + 0.75 * (0.5 + 0.5 * Math.sin(t * (2.0 + s.sp) + s.ph));
+        const pxS = sx * W, pyS = sy * H;
+        const rad = s.r * (W / 340);
+        ctx.globalAlpha = tw * 0.82;
+        ctx.fillStyle = i % 3 === 0 ? "#fde68a" : (i % 3 === 1 ? "#99f6e4" : "#e9d5ff");
+        ctx.beginPath();
+        ctx.arc(pxS, pyS, rad, 0, Math.PI * 2);
+        ctx.fill();
+        if (i % 4 === 0 && tw > 0.75) {
+          ctx.strokeStyle = "#ffffff";
+          ctx.lineWidth = Math.max(0.8, rad * 0.45);
+          ctx.beginPath();
+          ctx.moveTo(pxS - rad * 2.6, pyS); ctx.lineTo(pxS + rad * 2.6, pyS);
+          ctx.moveTo(pxS, pyS - rad * 2.6); ctx.lineTo(pxS, pyS + rad * 2.6);
+          ctx.stroke();
+        }
+      }
+      ctx.restore();
+    }
+
+    // 10. Cinematic Vignette & Subtle Golden Edge Polish
+    const vig = ctx.createRadialGradient(W * 0.5, H * 0.46, W * 0.34, W * 0.5, H * 0.5, W * 0.76);
     vig.addColorStop(0, "rgba(0,0,0,0)");
-    vig.addColorStop(1, "rgba(4,7,18,0.42)");
+    vig.addColorStop(1, "rgba(4,7,18,0.48)");
     ctx.fillStyle = vig;
     ctx.fillRect(0, 0, W, H);
+  }
+
+  let _avRafId = 0;
+  function stopAvatarStageLoop() {
+    if (_avRafId) { cancelAnimationFrame(_avRafId); _avRafId = 0; }
+  }
+  function startAvatarStageLoop(canvas) {
+    stopAvatarStageLoop();
+    if (!canvas) return;
+    const t0 = performance.now();
+    function frame(now) {
+      if (!canvas.isConnected) { _avRafId = 0; return; }
+      renderAvatar(canvas, { t: (now - t0) / 1000, hero: true, showLumi: true });
+      _avRafId = requestAnimationFrame(frame);
+    }
+    _avRafId = requestAnimationFrame(frame);
   }
 
   load();
@@ -3687,7 +4009,8 @@ window.SGSystems = (function () {
     getVirgoStars, getWorldClears, isStarbornUnlocked, getLevelLock, getNextPlayableLevel, isCleared,
     getAchievementsSummary, claimAchievement,
     evaluateWorld, tryUnlockWorld,
-    isCosmeticUnlocked, recordLevelResult, renderAvatar, getCosmeticPreview,
+    isCosmeticUnlocked, recordLevelResult, renderAvatar, getCosmeticPreview, getLumiPreview,
+    startAvatarStageLoop, stopAvatarStageLoop,
     UNLOCK_ALL_TEST_COSMETICS,
     isLumiUnlocked: (sk) => UNLOCK_ALL_TEST_COSMETICS || !!(sk && (sk.free || state.ownedLumi[sk.id]))
   };
@@ -4627,28 +4950,51 @@ window.SGAdsLegal = (function () {
       if (ui.avFilter === "excl") return it.isSignExclusive;
       return true;
     });
+    const curRace = SYS.RACES.find((r) => r.id === st.avatar.race) || SYS.RACES[0];
+    const curSkin = SYS.SKIN_TONES.find((s) => s.id === st.avatar.skin) || SYS.SKIN_TONES[1];
+    const curLumi = SYS.LUMI_SKINS.find((l) => l.id === st.avatar.lumi) || SYS.LUMI_SKINS[0];
+    const eqBd = SYS.ALL_COSMETIC_BY_ID[st.avatar.backdrops] || SYS.COSMETICS.backdrops[0];
+    const eqWg = SYS.ALL_COSMETIC_BY_ID[st.avatar.wings]     || SYS.COSMETICS.wings[0];
+    const eqCr = SYS.ALL_COSMETIC_BY_ID[st.avatar.crowns]    || SYS.COSMETICS.crowns[0];
+    const eqOf = SYS.ALL_COSMETIC_BY_ID[st.avatar.outfits]   || SYS.COSMETICS.outfits[0];
+    const eqAu = SYS.ALL_COSMETIC_BY_ID[st.avatar.auras]     || SYS.COSMETICS.auras[0];
 
     el.main.innerHTML =
-      '<div class="sg-card">' +
-        '<div class="sg-av-top">' +
-          '<canvas id="avBigCv" class="sg-av-canvas" width="248" height="300"></canvas>' +
-          '<div style="flex:1;min-width:0">' +
-            '<h3 style="margin:0 0 4px">Celestial Avatar</h3>' +
-            '<p class="sg-sub">Celestial Wardrobe · Free Skin Tones</p>' +
-            '<div class="sg-race-row">' +
-              SYS.RACES.map((rc) => {
-                const locked = rc.id === "starborn" && !starbornOpen;
-                return '<button class="sg-pill-btn ' + (st.avatar.race === rc.id ? "active" : "") + '" style="' + (st.avatar.race===rc.id ? "border-color:#5eead4;color:#5eead4" : "") + '" data-race="' + rc.id + '">' +
-                  (locked ? "🔒 " : "") + rc.name +
-                '</button>';
-              }).join("") +
-            '</div>' +
-            '<p class="sg-sub" style="font-size:11px">' + (SYS.RACES.find((r) => r.id === st.avatar.race) || SYS.RACES[0]).desc + '</p>' +
+      '<div class="sg-card sg-av-hero-card">' +
+        '<div class="sg-av-stage-wrap">' +
+          '<canvas id="avBigCv" class="sg-av-stage-canvas" width="680" height="720"></canvas>' +
+          '<div class="sg-av-badge-tl">✦ ' + curRace.name + '</div>' +
+          '<div class="sg-av-badge-tr">● LIVE</div>' +
+          '<div class="sg-av-badge-br">🦊 ' + curLumi.name + '</div>' +
+        '</div>' +
+        '<div class="sg-av-controls">' +
+          '<div class="sg-av-head-row">' +
+            '<div><h3 style="margin:0;font-size:17px">Celestial Avatar Studio</h3><p class="sg-sub" style="margin:2px 0 0">' + curRace.desc + '</p></div>' +
+          '</div>' +
+          '<div class="sg-race-grid">' +
+            SYS.RACES.map((rc) => {
+              const locked = rc.id === "starborn" && !starbornOpen;
+              const act = st.avatar.race === rc.id;
+              return '<button class="sg-race-card ' + (act ? "active" : "") + '" data-race="' + rc.id + '">' +
+                '<img class="sg-race-thumb" src="assets/av_' + rc.id + '.webp" alt="' + rc.name + '"/>' +
+                '<div class="sg-race-meta"><strong>' + (locked ? "🔒 " : "") + rc.name + '</strong><span>' + (act ? "Selected" : (locked ? "Unlockable" : "Tap to wear")) + '</span></div>' +
+              '</button>';
+            }).join("") +
+          '</div>' +
+          '<div class="sg-tone-bar">' +
+            '<div class="sg-tone-head"><span>Skin Tone</span><strong>' + curSkin.name + '</strong></div>' +
             '<div class="sg-tone-row">' +
               SYS.SKIN_TONES.filter((t) => st.avatar.race === "starborn" ? true : !t.starbornOnly).map((t) =>
                 '<button class="sg-tone-dot ' + (st.avatar.skin === t.id ? "active" : "") + '" style="background:' + t.hex + '" title="' + t.name + ' (Free)" data-skin="' + t.id + '"></button>'
               ).join("") +
             '</div>' +
+          '</div>' +
+          '<div class="sg-av-loadout">' +
+            '<span class="sg-load-chip">🌌 ' + eqBd.name.split(" ").slice(-2).join(" ") + '</span>' +
+            '<span class="sg-load-chip">🪽 ' + eqWg.name.split(" ").slice(-2).join(" ") + '</span>' +
+            '<span class="sg-load-chip">👑 ' + eqCr.name.split(" ").slice(-2).join(" ") + '</span>' +
+            '<span class="sg-load-chip">👘 ' + eqOf.name.split(" ").slice(-2).join(" ") + '</span>' +
+            '<span class="sg-load-chip">✨ ' + eqAu.name.split(" ").slice(-2).join(" ") + '</span>' +
           '</div>' +
         '</div>' +
       '</div>' +
@@ -4668,40 +5014,43 @@ window.SGAdsLegal = (function () {
             const pv = SYS.getCosmeticPreview(it);
             const flt = Math.abs(pv.hue) > 4 ? ('filter:hue-rotate(' + pv.hue + 'deg) saturate(1.12);') : '';
             const thumbHtml = pv.mode === "cover"
-              ? '<div class="sg-cos-thumb" style="background-image:url(' + pv.img + ');background-size:cover;background-position:center;' + flt + '"></div>'
-              : '<div class="sg-cos-thumb"><img src="' + pv.img + '" style="' + flt + (pv.mode === "screen" ? 'mix-blend-mode:screen;' : 'object-position:50% 85%;') + '"/></div>';
+              ? '<div class="sg-cos-thumb sg-cos-thumb-cover" style="background-image:url(' + pv.img + ');' + flt + '"></div>'
+              : '<div class="sg-cos-thumb" style="background:radial-gradient(circle at 50% 45%,' + it.color + '2e,rgba(6,11,28,0.95) 75%)"><img src="' + pv.img + '" style="' + flt + (pv.mode === "screen" ? 'mix-blend-mode:screen;' : '') + '"/></div>';
             return '<div class="sg-cos-card ' + (eq ? "equipped " : "") + (it.isSignExclusive ? "excl" : "") + '">' +
               thumbHtml +
               '<div class="sg-rarity" style="color:' + it.color + '">' + it.signSymbol + ' ' + it.rarity + (it.animated ? " · Animated" : "") + '</div>' +
               '<strong>' + it.name + '</strong>' +
               '<span class="sg-sub" style="font-size:10px">' + (unl ? (eq ? "Equipped" : "Ready") : it.unlockText) + '</span>' +
               (unl
-                ? '<button class="sg-btn ' + (eq ? "sg-btn-ghost" : "sg-btn-primary") + '" style="padding:4px 8px;font-size:10px;margin-top:auto" data-eq="' + it.id + '">' + (eq ? "Equipped ✓" : "Equip") + '</button>'
-                : '<button class="sg-btn sg-btn-ghost" style="padding:4px 8px;font-size:10px;margin-top:auto" disabled>🔒 Locked</button>') +
+                ? '<button class="sg-btn ' + (eq ? "sg-btn-ghost" : "sg-btn-primary") + '" style="padding:5px 8px;font-size:10px;margin-top:auto" data-eq="' + it.id + '">' + (eq ? "Equipped ✓" : "Equip") + '</button>'
+                : '<button class="sg-btn sg-btn-ghost" style="padding:5px 8px;font-size:10px;margin-top:auto" disabled>🔒 Locked</button>') +
             '</div>';
           }).join("") +
         '</div>' +
-        
       '</div>' +
       '<div class="sg-card">' +
-        '<div class="sg-sec-head"><h3>🦊 Lumi Companion Skins</h3><span class="sg-sub">Cosmetic Only</span></div>' +
-        '<div class="sg-cos-grid" style="max-height:200px">' +
+        '<div class="sg-sec-head"><h3>🦊 Lumi Companion Skins</h3><span class="sg-sub">Floats Beside Your Avatar</span></div>' +
+        '<div class="sg-cos-grid" style="max-height:360px">' +
           SYS.LUMI_SKINS.map((sk) => {
             const own = SYS.isLumiUnlocked(sk);
             const eq = st.avatar.lumi === sk.id;
+            const lpv = SYS.getLumiPreview(sk);
+            const lflt = (lpv.hue || lpv.sat !== 1) ? ('filter:hue-rotate(' + (lpv.hue || 0) + 'deg) saturate(' + (lpv.sat || 1) + ');') : '';
             return '<div class="sg-cos-card ' + (eq ? "equipped" : "") + '">' +
-              '<div class="sg-cos-swatch" style="background:linear-gradient(90deg,' + sk.color + ',' + sk.accent + ')"></div>' +
+              '<div class="sg-cos-thumb" style="background:radial-gradient(circle at 50% 50%,' + lpv.glow + '3a,rgba(6,11,28,0.96) 74%)"><img src="' + lpv.img + '" style="' + lflt + '" alt="' + sk.name + '"/></div>' +
               '<strong>' + sk.name + '</strong>' +
               '<span class="sg-sub" style="font-size:10px">' + sk.desc + '</span>' +
               (own
-                ? '<button class="sg-btn ' + (eq ? "sg-btn-ghost" : "sg-btn-primary") + '" style="padding:4px 8px;font-size:10px;margin-top:auto" data-lumi="' + sk.id + '">' + (eq ? "Active ✓" : "Equip") + '</button>'
-                : '<button class="sg-btn sg-btn-ghost" style="padding:4px 8px;font-size:10px;margin-top:auto" disabled>' + sk.unlockText + '</button>') +
+                ? '<button class="sg-btn ' + (eq ? "sg-btn-ghost" : "sg-btn-primary") + '" style="padding:5px 8px;font-size:10px;margin-top:auto" data-lumi="' + sk.id + '">' + (eq ? "Active ✓" : "Equip") + '</button>'
+                : '<button class="sg-btn sg-btn-ghost" style="padding:5px 8px;font-size:10px;margin-top:auto" disabled>' + sk.unlockText + '</button>') +
             '</div>';
           }).join("") +
         '</div>' +
       '</div>';
 
-    SYS.renderAvatar(el.main.querySelector("#avBigCv"));
+    const bigCv = el.main.querySelector("#avBigCv");
+    SYS.startAvatarStageLoop(bigCv);
+
     el.main.querySelectorAll("[data-race]").forEach((b) => {
       b.onclick = () => {
         if (b.dataset.race === "starborn" && !starbornOpen) {
@@ -5433,6 +5782,7 @@ window.SGAdsLegal = (function () {
 
   renderCurrentTab();
 })();
+
 
 </script>
 </body>
