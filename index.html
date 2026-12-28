@@ -2756,6 +2756,48 @@ window.SGPanoEngine = (function () {
     });
   }
 
+
+  // Painted-in difference props for the forest panorama. Lossless patches carry
+  // the repainted pixels in RGB and a binary alpha that marks exactly which
+  // pixels changed, so everything outside those pixels stays untouched.
+  const PAINT_BOX = { x0: 343, y0: 1232 };
+  function loadPaint(src) {
+    return new Promise((resolve) => {
+      const im = new Image();
+      im.onload = () => resolve(im);
+      im.onerror = () => resolve(null);
+      im.src = src;
+    });
+  }
+  function stampPaint(canvas, img) {
+    const pc = document.createElement("canvas");
+    pc.width = img.naturalWidth || img.width;
+    pc.height = img.naturalHeight || img.height;
+    const pctx = pc.getContext("2d", { willReadFrequently: true });
+    pctx.drawImage(img, 0, 0);
+    const patch = pctx.getImageData(0, 0, pc.width, pc.height);
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    const base = ctx.getImageData(PAINT_BOX.x0, PAINT_BOX.y0, pc.width, pc.height);
+    const pd = patch.data, bd = base.data;
+    for (let i = 0; i < pd.length; i += 4) {
+      if (pd[i + 3] === 0) continue;
+      bd[i] = pd[i];
+      bd[i + 1] = pd[i + 1];
+      bd[i + 2] = pd[i + 2];
+    }
+    ctx.putImageData(base, PAINT_BOX.x0, PAINT_BOX.y0);
+  }
+  async function applyPaintedProps(extA, extB) {
+    const [pa, pb] = await Promise.all([
+      loadPaint("assets/forest_paint_A.webp"),
+      loadPaint("assets/forest_paint_B.webp"),
+    ]);
+    if (!pa || !pb) return;
+    if (extA.width !== 4096 || extA.height !== 2124) return;
+    stampPaint(extA, pa);
+    stampPaint(extB, pb);
+  }
+
   E.buildPanoramaRoom = async function (worldId, selectedKeys, variantIdx, subtlety) {
     E._building = true;
     let room;
@@ -2812,6 +2854,10 @@ window.SGPanoEngine = (function () {
       d.vA = vPad(d.vA);
       d.vB = vPad(d.vB);
     });
+
+    if (worldId === "forest") {
+      await applyPaintedProps(extA, extB);
+    }
 
     computeMasks(extA, extB, room.diffs);
     room.diffs.forEach((d) => {
