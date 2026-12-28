@@ -352,9 +352,10 @@ html, body {
 .shake { animation: sgShake 0.24s ease-in-out; }
 @keyframes sgShake { 0%,100% { transform: translateX(0); } 25% { transform: translateX(-4px); } 75% { transform: translateX(4px); } }
 .sg-toast {
-  position: fixed; left: 50%; bottom: calc(74px + var(--safe-b)); transform: translateX(-50%);
-  z-index: 90; padding: 8px 14px; border-radius: 999px; background: rgba(8, 16, 40, 0.94);
+  position: fixed; left: 50%; top: calc(56px + var(--safe-t)); bottom: auto; transform: translateX(-50%);
+  z-index: 90; padding: 7px 14px; border-radius: 999px; background: rgba(8, 16, 40, 0.94);
   border: 1px solid var(--teal); color: #fff; font-size: 12px; font-weight: 700;
+  pointer-events: none; box-shadow: 0 6px 22px rgba(0, 0, 0, 0.55); max-width: 90vw; white-space: nowrap;
   pointer-events: none; max-width: 90vw; text-align: center;
 }
 
@@ -367,6 +368,32 @@ html, body {
   .sg-vn-portrait { max-height: 38vh; }
   .sg-vn-box { padding: 8px 12px; margin-bottom: 6px; }
   .sg-vn-text { min-height: 36px; font-size: 12.5px; }
+}
+
+/* ===== PASS 5 POLISH: VIRGO SCENE BANNER & PAINTED COSMETIC THUMBNAILS ===== */
+.sg-wheel-card {
+  background: radial-gradient(circle at 50% 42%, rgba(30, 41, 95, 0.62) 0%, rgba(9, 15, 36, 0.92) 72%);
+  border-color: rgba(192, 132, 252, 0.28);
+}
+.sg-virgo-banner {
+  position: relative; border-radius: 14px; overflow: hidden; margin-bottom: 10px;
+  background: url('assets/pano_lotus_lake.webp') center/cover no-repeat;
+  border: 1px solid rgba(94, 234, 212, 0.36);
+}
+.sg-virgo-banner-inner {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 12px 12px;
+  background: linear-gradient(90deg, rgba(5, 11, 28, 0.86) 0%, rgba(8, 18, 42, 0.56) 65%, rgba(5, 11, 28, 0.72) 100%);
+}
+.sg-virgo-banner h3 { margin: 0 0 2px; font-size: 15px; text-shadow: 0 1px 6px rgba(0,0,0,0.8); }
+.sg-cos-thumb {
+  width: 100%; height: 64px; border-radius: 9px; overflow: hidden;
+  background: radial-gradient(circle at 50% 45%, #1a2550 0%, #070b1a 100%);
+  border: 1px solid rgba(148, 197, 255, 0.16);
+  display: flex; align-items: center; justify-content: center;
+}
+.sg-cos-thumb img {
+  width: 100%; height: 100%; object-fit: contain; display: block;
 }
 
 </style>
@@ -1081,14 +1108,21 @@ window.SGPanoEngine = (function () {
       if (c.spriteB) spriteKeys.add(c.spriteB);
     });
 
+    const hasPaintAtlas = !!(world.meta.paintA && world.meta.paintB);
     const loadList = [loadImage(panoSrc)];
+    if (hasPaintAtlas) {
+      loadList.push(loadImage(world.meta.paintA), loadImage(world.meta.paintB));
+    }
     const spArr = Array.from(spriteKeys);
     spArr.forEach((k) => loadList.push(loadImage((window.SG_ASSETS && window.SG_ASSETS["sp_" + k]) || ("assets/sp_" + k + ".webp"))));
     const loaded = await Promise.all(loadList);
 
     const panoImg = loaded[0];
+    const paintAImg = hasPaintAtlas ? loaded[1] : null;
+    const paintBImg = hasPaintAtlas ? loaded[2] : null;
+    const spOff = hasPaintAtlas ? 3 : 1;
     const sprites = {};
-    spArr.forEach((k, idx) => { sprites[k] = loaded[idx + 1]; });
+    spArr.forEach((k, idx) => { sprites[k] = loaded[idx + spOff]; });
 
     // Compositing resolution: native 4096x1024 painted panorama (crisp on DPR 3 phones)
     const W = 4096;
@@ -1110,17 +1144,26 @@ window.SGPanoEngine = (function () {
       ctxA.fillRect(0, 0, W, H);
     }
 
-    // 2. Apply identical variant atmospheric tint to A
-    if (variant.tint) {
-      ctxA.save();
-      ctxA.globalCompositeOperation = variant.blend;
-      ctxA.fillStyle = variant.tint;
-      ctxA.fillRect(0, 0, W, H);
-      ctxA.restore();
-    }
-
-    // 3. Copy A -> B so both start 100% bit-for-bit identical
+    // 2. Copy base A -> B, stamp active per-scene painted patches (Scenes 2-5), then apply identical variant tint to both
     ctxB.drawImage(canvasA, 0, 0);
+    if (paintAImg && paintBImg) {
+      world.candidates.forEach((cand) => {
+        if (cand.type === "paint" && activeSet.has(cand.key) && cand.pbox) {
+          const [px, py, pw, ph] = cand.pbox;
+          ctxA.drawImage(paintAImg, px, py, pw, ph, px, py, pw, ph);
+          ctxB.drawImage(paintBImg, px, py, pw, ph, px, py, pw, ph);
+        }
+      });
+    }
+    if (variant.tint) {
+      [ctxA, ctxB].forEach((c2) => {
+        c2.save();
+        c2.globalCompositeOperation = variant.blend;
+        c2.fillStyle = variant.tint;
+        c2.fillRect(0, 0, W, H);
+        c2.restore();
+      });
+    }
 
     // 4. Composite all candidates (non-active drawn identically on A & B; active drawn with exact difference!)
     const diffs = [];
@@ -1353,10 +1396,11 @@ window.SGPanoEngine = (function () {
   // Painted upward continuation (outpainted from the panorama's own top edge, 4 overlapping tiles,
   // feather-blended, wrap-safe). Rows PAD_TOP..PAD_TOP+SKY_BLEND hold the soft join into the painting.
   const SKY_BLEND = 80; // join band plus the lifted dark top edge of the original painting
-  let skyImgPromise = null;
-  async function extendSkyPainted(src) {
-    if (!skyImgPromise) skyImgPromise = new Promise((resolve) => { const im = new Image(); im.onload = () => resolve(im); im.onerror = () => resolve(null); im.src = "assets/sky_painted.webp"; });
-    const img = await skyImgPromise;
+  const skyImgCache = {};
+  async function extendSkyPainted(src, skyFile) {
+    const sf = skyFile || "assets/sky_painted.webp";
+    if (!skyImgCache[sf]) skyImgCache[sf] = new Promise((resolve) => { const im = new Image(); im.onload = () => resolve(im); im.onerror = () => resolve(null); im.src = sf; });
+    const img = await skyImgCache[sf];
     if (!img || !img.width) return extendSky(src);
     const W = src.width, H = src.height;
     const out = document.createElement("canvas");
@@ -1937,7 +1981,7 @@ window.SGPanoEngine = (function () {
     finally { E._building = false; }
     // extend sky upward, identical in A and B
     const srcA = room.canvasA, srcB = room.canvasB;
-    const extA = await extendSkyPainted(srcA);
+    const extA = await extendSkyPainted(srcA, room.meta && room.meta.skyFile);
     // B gets the same sky: copy extended A, then paste B's painting below the blend band
     const extB = document.createElement("canvas");
     extB.width = extA.width; extB.height = extA.height;
@@ -2150,11 +2194,11 @@ window.SGPanoEngine.registerWorld("forest", {
 ;
 
 ;
-// Second Glance — Virgo Realm 5 Painted 360° Scenes (36 Zero-Sticker Integrated Candidates Each)
-window.SGPanoEngine.registerWorld("lotus_lake", {"noAutoPool":true,"meta":{"id":"lotus_lake","name":"Moonlit Lotus Lake","subtitle":"Mirror lagoon of giant glowing lotuses, star-koi, and moon herons.","panoFile":"assets/pano_lotus_lake.webp","skyCap":"#071022","accent":"#5eead4"},"candidates":[{"key":"ll_1","type":"color","name":"Moon Heron Plumage","u":0.3473,"v":0.6509,"rx":0.03,"ry":0.095,"selective":true,"hitRadius":1.32,"subtlety":1,"hueDeg":135},{"key":"ll_2","type":"color","name":"Giant Left Lotus","u":0.3483,"v":0.2759,"rx":0.03,"ry":0.095,"selective":true,"hitRadius":1.32,"subtlety":2,"hueDeg":165},{"key":"ll_3","type":"dim","name":"Turquoise Bank Mushrooms","u":0.5604,"v":0.8022,"rx":0.026,"ry":0.085,"selective":true,"hitRadius":1.32,"subtlety":3},{"key":"ll_4","type":"color","name":"Star-Koi Shimmer","u":0.8004,"v":0.4126,"rx":0.03,"ry":0.095,"selective":true,"hitRadius":1.32,"subtlety":1,"hueDeg":115},{"key":"ll_5","type":"mirror","name":"Center Pond Lotus","u":0.2562,"v":0.8687,"rx":0.032,"ry":0.095,"selective":true,"hitRadius":1.32,"subtlety":4},{"key":"ll_6","type":"color","name":"Right Foreground Lotus","u":0.9799,"v":0.6763,"rx":0.03,"ry":0.095,"selective":true,"hitRadius":1.32,"subtlety":3,"hueDeg":150},{"key":"ll_7","type":"color","name":"Weeping Star-Vines","u":0.4659,"v":0.7651,"rx":0.03,"ry":0.095,"selective":true,"hitRadius":1.32,"subtlety":1,"hueDeg":135},{"key":"ll_8","type":"dim","name":"Nebula Aurora Swirl","u":0.2562,"v":0.689,"rx":0.026,"ry":0.085,"selective":true,"hitRadius":1.32,"subtlety":2},{"key":"ll_9","type":"color","name":"Distant Lake Blooms","u":0.0865,"v":0.772,"rx":0.03,"ry":0.095,"selective":true,"hitRadius":1.32,"subtlety":5,"hueDeg":-125},{"key":"ll_10","type":"scale_patch","name":"Emerald Lily Pad","u":0.8063,"v":0.7261,"rx":0.026,"ry":0.085,"selective":true,"hitRadius":1.32,"subtlety":4},{"key":"ll_11","type":"color","name":"Glowing Koi Duo","u":0.3073,"v":0.8013,"rx":0.03,"ry":0.095,"selective":true,"hitRadius":1.32,"subtlety":2,"hueDeg":-150},{"key":"ll_12","type":"color","name":"Mid-Lake Reflection","u":0.2887,"v":0.2544,"rx":0.03,"ry":0.095,"selective":true,"hitRadius":1.32,"subtlety":3,"hueDeg":150},{"key":"ll_13","type":"dim","name":"Right Shore Mushrooms","u":0.3861,"v":0.1685,"rx":0.026,"ry":0.085,"selective":true,"hitRadius":1.32,"subtlety":1},{"key":"ll_14","type":"color","name":"Cyan Orchid Cluster","u":0.9323,"v":0.7466,"rx":0.03,"ry":0.095,"selective":true,"hitRadius":1.32,"subtlety":2,"hueDeg":165},{"key":"ll_15","type":"mirror","name":"Root-Bridge Spirit Fawn","u":0.7052,"v":0.8218,"rx":0.032,"ry":0.095,"selective":true,"hitRadius":1.32,"subtlety":4},{"key":"ll_16","type":"color","name":"Mossy Arch Ferns","u":0.7582,"v":0.228,"rx":0.03,"ry":0.095,"selective":true,"hitRadius":1.32,"subtlety":1,"hueDeg":115},{"key":"ll_17","type":"color","name":"Stepping-Stone Lanterns","u":0.8165,"v":0.2085,"rx":0.03,"ry":0.095,"selective":true,"hitRadius":1.32,"subtlety":2,"hueDeg":-150},{"key":"ll_18","type":"dim","name":"Left Waterfall Mist","u":0.7494,"v":0.645,"rx":0.026,"ry":0.085,"selective":true,"hitRadius":1.32,"subtlety":5},{"key":"ll_19","type":"color","name":"Right Waterfall Veil","u":0.549,"v":0.6196,"rx":0.03,"ry":0.095,"selective":true,"hitRadius":1.32,"subtlety":1,"hueDeg":135},{"key":"ll_20","type":"scale_patch","name":"Violet Bank Orchids","u":0.3202,"v":0.4165,"rx":0.026,"ry":0.085,"selective":true,"hitRadius":1.32,"subtlety":4},{"key":"ll_21","type":"color","name":"Lagoon Pink Lotus","u":0.2074,"v":0.7524,"rx":0.03,"ry":0.095,"selective":true,"hitRadius":1.32,"subtlety":3,"hueDeg":-125},{"key":"ll_22","type":"color","name":"Floating Star-Petals","u":0.8795,"v":0.7983,"rx":0.03,"ry":0.095,"selective":true,"hitRadius":1.32,"subtlety":1,"hueDeg":115},{"key":"ll_23","type":"dim","name":"Twilight Canopy Vines","u":0.1659,"v":0.2593,"rx":0.026,"ry":0.085,"selective":true,"hitRadius":1.32,"subtlety":2},{"key":"ll_24","type":"color","name":"Shimmering Ripple Pool","u":0.6652,"v":0.436,"rx":0.03,"ry":0.095,"selective":true,"hitRadius":1.32,"subtlety":3,"hueDeg":150},{"key":"ll_25","type":"mirror","name":"Upper Nebula Crest","u":0.8544,"v":0.3647,"rx":0.032,"ry":0.095,"selective":true,"hitRadius":1.32,"subtlety":4},{"key":"ll_26","type":"color","name":"Shoreline Glow Buds","u":0.9159,"v":0.4966,"rx":0.03,"ry":0.095,"selective":true,"hitRadius":1.32,"subtlety":2,"hueDeg":165},{"key":"ll_27","type":"color","name":"Deep Blue Lily Cluster","u":0.3038,"v":0.561,"rx":0.03,"ry":0.095,"selective":true,"hitRadius":1.32,"subtlety":5,"hueDeg":-125},{"key":"ll_28","type":"dim","name":"Bridge Lantern Glow","u":0.6515,"v":0.8188,"rx":0.026,"ry":0.085,"selective":true,"hitRadius":1.32,"subtlety":1},{"key":"ll_29","type":"color","name":"Fawn Starlight Aura","u":0.6276,"v":0.5767,"rx":0.03,"ry":0.095,"selective":true,"hitRadius":1.32,"subtlety":2,"hueDeg":-150},{"key":"ll_30","type":"scale_patch","name":"Left Bank Violet Blooms","u":0.1195,"v":0.5015,"rx":0.026,"ry":0.085,"selective":true,"hitRadius":1.32,"subtlety":4},{"key":"ll_31","type":"color","name":"Right Shore Teal Orchids","u":0.267,"v":0.3931,"rx":0.03,"ry":0.095,"selective":true,"hitRadius":1.32,"subtlety":1,"hueDeg":135},{"key":"ll_32","type":"color","name":"Misty Horizon Glow","u":0.5377,"v":0.4624,"rx":0.03,"ry":0.095,"selective":true,"hitRadius":1.32,"subtlety":2,"hueDeg":165},{"key":"ll_33","type":"dim","name":"Willow Star-Curtain","u":0.1539,"v":0.7681,"rx":0.026,"ry":0.085,"selective":true,"hitRadius":1.32,"subtlety":3},{"key":"ll_34","type":"color","name":"Stepping-Stone Moss","u":0.6598,"v":0.2847,"rx":0.03,"ry":0.095,"selective":true,"hitRadius":1.32,"subtlety":1,"hueDeg":115},{"key":"ll_35","type":"mirror","name":"Lagoon Turquoise Glow","u":0.0433,"v":0.6343,"rx":0.032,"ry":0.095,"selective":true,"hitRadius":1.32,"subtlety":4},{"key":"ll_36","type":"color","name":"Outer Lily Blossom","u":0.048,"v":0.4595,"rx":0.03,"ry":0.095,"selective":true,"hitRadius":1.32,"subtlety":5,"hueDeg":150}]});
-window.SGPanoEngine.registerWorld("waterfall_grotto", {"noAutoPool":true,"meta":{"id":"waterfall_grotto","name":"Starfall Waterfall Grotto","subtitle":"Luminous cyan cascades, crystal stalactites, and spirit owls.","panoFile":"assets/pano_waterfall_grotto.webp","skyCap":"#061320","accent":"#5eead4"},"candidates":[{"key":"wg_1","type":"color","name":"Silver Spirit Owl","u":0.2977,"v":0.7524,"rx":0.03,"ry":0.095,"selective":true,"hitRadius":1.32,"subtlety":1,"hueDeg":135},{"key":"wg_2","type":"color","name":"Left Starfall Cascade","u":0.3156,"v":0.186,"rx":0.03,"ry":0.095,"selective":true,"hitRadius":1.32,"subtlety":2,"hueDeg":165},{"key":"wg_3","type":"dim","name":"Right Grotto Waterfall","u":0.61,"v":0.4751,"rx":0.026,"ry":0.085,"selective":true,"hitRadius":1.32,"subtlety":3},{"key":"wg_4","type":"color","name":"Emerald Grotto Pool","u":0.9044,"v":0.5356,"rx":0.03,"ry":0.095,"selective":true,"hitRadius":1.32,"subtlety":1,"hueDeg":115},{"key":"wg_5","type":"mirror","name":"Hanging Crystal Stalactites","u":0.3895,"v":0.8403,"rx":0.032,"ry":0.095,"selective":true,"hitRadius":1.32,"subtlety":4},{"key":"wg_6","type":"color","name":"Boulder Lantern Glow","u":0.5502,"v":0.6118,"rx":0.03,"ry":0.095,"selective":true,"hitRadius":1.32,"subtlety":3,"hueDeg":150},{"key":"wg_7","type":"color","name":"Turquoise Cavern Mushrooms","u":0.296,"v":0.6011,"rx":0.03,"ry":0.095,"selective":true,"hitRadius":1.32,"subtlety":1,"hueDeg":135},{"key":"wg_8","type":"dim","name":"Violet Ledge Orchids","u":0.8519,"v":0.6157,"rx":0.026,"ry":0.085,"selective":true,"hitRadius":1.32,"subtlety":2},{"key":"wg_9","type":"color","name":"Grotto Nebula Opening","u":0.7753,"v":0.6616,"rx":0.03,"ry":0.095,"selective":true,"hitRadius":1.32,"subtlety":5,"hueDeg":-125},{"key":"wg_10","type":"scale_patch","name":"Center Mist Cascade","u":0.0802,"v":0.7866,"rx":0.026,"ry":0.085,"selective":true,"hitRadius":1.32,"subtlety":4},{"key":"wg_11","type":"color","name":"Cavern Wall Lantern","u":0.7318,"v":0.2134,"rx":0.03,"ry":0.095,"selective":true,"hitRadius":1.32,"subtlety":2,"hueDeg":-150},{"key":"wg_12","type":"color","name":"Amethyst Crystal Spire","u":0.6757,"v":0.5229,"rx":0.03,"ry":0.095,"selective":true,"hitRadius":1.32,"subtlety":3,"hueDeg":150},{"key":"wg_13","type":"dim","name":"Aquamarine Crystal Cluster","u":0.3527,"v":0.6812,"rx":0.026,"ry":0.085,"selective":true,"hitRadius":1.32,"subtlety":1},{"key":"wg_14","type":"color","name":"Floating Grotto Lotus","u":0.2924,"v":0.4155,"rx":0.03,"ry":0.095,"selective":true,"hitRadius":1.32,"subtlety":2,"hueDeg":165},{"key":"wg_15","type":"mirror","name":"Spirit Otter Coat","u":0.7816,"v":0.8169,"rx":0.032,"ry":0.095,"selective":true,"hitRadius":1.32,"subtlety":4},{"key":"wg_16","type":"color","name":"Misty Alcove Falls","u":0.3885,"v":0.4819,"rx":0.03,"ry":0.095,"selective":true,"hitRadius":1.32,"subtlety":1,"hueDeg":115},{"key":"wg_17","type":"color","name":"Stepped Ledge Lanterns","u":0.2181,"v":0.1851,"rx":0.03,"ry":0.095,"selective":true,"hitRadius":1.32,"subtlety":2,"hueDeg":-150},{"key":"wg_18","type":"dim","name":"Glowing Cyan Ferns","u":0.2423,"v":0.8706,"rx":0.026,"ry":0.085,"selective":true,"hitRadius":1.32,"subtlety":5},{"key":"wg_19","type":"color","name":"Right Bank Crystal","u":0.6798,"v":0.8833,"rx":0.03,"ry":0.095,"selective":true,"hitRadius":1.32,"subtlety":1,"hueDeg":135},{"key":"wg_20","type":"scale_patch","name":"Subterranean Starlight Pool","u":0.7714,"v":0.3159,"rx":0.026,"ry":0.085,"selective":true,"hitRadius":1.32,"subtlety":4},{"key":"wg_21","type":"color","name":"Upper Arch Star-Vines","u":0.7782,"v":0.5103,"rx":0.03,"ry":0.095,"selective":true,"hitRadius":1.32,"subtlety":3,"hueDeg":-125},{"key":"wg_22","type":"color","name":"Left Cliff Moss Glow","u":0.3905,"v":0.3306,"rx":0.03,"ry":0.095,"selective":true,"hitRadius":1.32,"subtlety":1,"hueDeg":115},{"key":"wg_23","type":"dim","name":"Pond Pink Blossom","u":0.1849,"v":0.8853,"rx":0.026,"ry":0.085,"selective":true,"hitRadius":1.32,"subtlety":2},{"key":"wg_24","type":"color","name":"Crystal Alcove Shimmer","u":0.6759,"v":0.7241,"rx":0.03,"ry":0.095,"selective":true,"hitRadius":1.32,"subtlety":3,"hueDeg":150},{"key":"wg_25","type":"mirror","name":"Cavern Rim Glow","u":0.7816,"v":0.1558,"rx":0.032,"ry":0.095,"selective":true,"hitRadius":1.32,"subtlety":4},{"key":"wg_26","type":"color","name":"Boulder Moss Cap","u":0.2438,"v":0.5659,"rx":0.03,"ry":0.095,"selective":true,"hitRadius":1.32,"subtlety":2,"hueDeg":165},{"key":"wg_27","type":"color","name":"Otter Rock Reflection","u":0.1879,"v":0.4917,"rx":0.03,"ry":0.095,"selective":true,"hitRadius":1.32,"subtlety":5,"hueDeg":-125},{"key":"wg_28","type":"dim","name":"Deep Lagoon Ripples","u":0.3717,"v":0.1372,"rx":0.026,"ry":0.085,"selective":true,"hitRadius":1.32,"subtlety":1},{"key":"wg_29","type":"color","name":"Violet Fern Cluster","u":0.0148,"v":0.7671,"rx":0.03,"ry":0.095,"selective":true,"hitRadius":1.32,"subtlety":2,"hueDeg":-150},{"key":"wg_30","type":"scale_patch","name":"Lantern Pod Chain","u":0.2667,"v":0.2505,"rx":0.026,"ry":0.085,"selective":true,"hitRadius":1.32,"subtlety":4},{"key":"wg_31","type":"color","name":"Waterfall Spray Mist","u":0.566,"v":0.3062,"rx":0.03,"ry":0.095,"selective":true,"hitRadius":1.32,"subtlety":1,"hueDeg":135},{"key":"wg_32","type":"color","name":"Stalactite Star-Tip","u":0.5797,"v":0.8882,"rx":0.03,"ry":0.095,"selective":true,"hitRadius":1.32,"subtlety":2,"hueDeg":165},{"key":"wg_33","type":"dim","name":"Right Ledge Orchids","u":0.1813,"v":0.2954,"rx":0.026,"ry":0.085,"selective":true,"hitRadius":1.32,"subtlety":3},{"key":"wg_34","type":"color","name":"Left Grotto Blooms","u":0.424,"v":0.1841,"rx":0.03,"ry":0.095,"selective":true,"hitRadius":1.32,"subtlety":1,"hueDeg":115},{"key":"wg_35","type":"mirror","name":"Nebula Rift Swirl","u":0.1029,"v":0.188,"rx":0.032,"ry":0.095,"selective":true,"hitRadius":1.32,"subtlety":4},{"key":"wg_36","type":"color","name":"Shoreline Glow Stones","u":0.7264,"v":0.7759,"rx":0.03,"ry":0.095,"selective":true,"hitRadius":1.32,"subtlety":5,"hueDeg":150}]});
-window.SGPanoEngine.registerWorld("crystal_canopy", {"noAutoPool":true,"meta":{"id":"crystal_canopy","name":"Emerald Crystal Canopy","subtitle":"Colossal sky-boughs, faceted emerald prisms, and hanging star-chimes.","panoFile":"assets/pano_crystal_canopy.webp","skyCap":"#07131e","accent":"#5eead4"},"candidates":[{"key":"cc_1","type":"color","name":"Celestial Canopy Bird","u":0.7828,"v":0.5786,"rx":0.03,"ry":0.095,"selective":true,"hitRadius":1.32,"subtlety":1,"hueDeg":135},{"key":"cc_2","type":"color","name":"Giant Left Tree Orchid","u":0.3048,"v":0.2515,"rx":0.03,"ry":0.095,"selective":true,"hitRadius":1.32,"subtlety":2,"hueDeg":165},{"key":"cc_3","type":"dim","name":"Emerald Bark Crystals","u":0.7587,"v":0.2456,"rx":0.026,"ry":0.085,"selective":true,"hitRadius":1.32,"subtlety":3},{"key":"cc_4","type":"color","name":"Hanging Golden Lantern","u":0.5067,"v":0.5493,"rx":0.03,"ry":0.095,"selective":true,"hitRadius":1.32,"subtlety":1,"hueDeg":115},{"key":"cc_5","type":"mirror","name":"Mossy Bough Blossoms","u":0.108,"v":0.8882,"rx":0.032,"ry":0.095,"selective":true,"hitRadius":1.32,"subtlety":4},{"key":"cc_6","type":"color","name":"Right Foreground Orchid","u":0.0521,"v":0.7397,"rx":0.03,"ry":0.095,"selective":true,"hitRadius":1.32,"subtlety":3,"hueDeg":150},{"key":"cc_7","type":"color","name":"Cyan Crystal Cluster","u":0.4974,"v":0.7983,"rx":0.03,"ry":0.095,"selective":true,"hitRadius":1.32,"subtlety":1,"hueDeg":135},{"key":"cc_8","type":"dim","name":"Canopy Nebula Swirl","u":0.6737,"v":0.519,"rx":0.026,"ry":0.085,"selective":true,"hitRadius":1.32,"subtlety":2},{"key":"cc_9","type":"color","name":"Upper Vine Lanterns","u":0.4564,"v":0.4712,"rx":0.03,"ry":0.095,"selective":true,"hitRadius":1.32,"subtlety":5,"hueDeg":-125},{"key":"cc_10","type":"scale_patch","name":"Treetop Dome Glow","u":0.2606,"v":0.4185,"rx":0.026,"ry":0.085,"selective":true,"hitRadius":1.32,"subtlety":4},{"key":"cc_11","type":"color","name":"Bough Under-Lantern","u":0.0636,"v":0.4712,"rx":0.03,"ry":0.095,"selective":true,"hitRadius":1.32,"subtlety":2,"hueDeg":-150},{"key":"cc_12","type":"color","name":"Star-Vine Curtain","u":0.8209,"v":0.2603,"rx":0.03,"ry":0.095,"selective":true,"hitRadius":1.32,"subtlety":3,"hueDeg":150},{"key":"cc_13","type":"dim","name":"Golden Spirit Lynx","u":0.2308,"v":0.2925,"rx":0.026,"ry":0.085,"selective":true,"hitRadius":1.32,"subtlety":1},{"key":"cc_14","type":"color","name":"Crystal Wind-Chimes","u":0.4681,"v":0.2573,"rx":0.03,"ry":0.095,"selective":true,"hitRadius":1.32,"subtlety":2,"hueDeg":165},{"key":"cc_15","type":"mirror","name":"Skybridge Lantern Pods","u":0.9681,"v":0.2056,"rx":0.032,"ry":0.095,"selective":true,"hitRadius":1.32,"subtlety":4},{"key":"cc_16","type":"color","name":"Blue Bark Mushrooms","u":0.5582,"v":0.5063,"rx":0.03,"ry":0.095,"selective":true,"hitRadius":1.32,"subtlety":1,"hueDeg":115},{"key":"cc_17","type":"color","name":"Aurora Canopy Clouds","u":0.9371,"v":0.7632,"rx":0.03,"ry":0.095,"selective":true,"hitRadius":1.32,"subtlety":2,"hueDeg":-150},{"key":"cc_18","type":"dim","name":"Hanging Amber Chime","u":0.1085,"v":0.2368,"rx":0.026,"ry":0.085,"selective":true,"hitRadius":1.32,"subtlety":5},{"key":"cc_19","type":"color","name":"Right Trunk Crystals","u":0.1534,"v":0.5396,"rx":0.03,"ry":0.095,"selective":true,"hitRadius":1.32,"subtlety":1,"hueDeg":135},{"key":"cc_20","type":"scale_patch","name":"Mossy Limb Glow","u":0.1664,"v":0.8706,"rx":0.026,"ry":0.085,"selective":true,"hitRadius":1.32,"subtlety":4},{"key":"cc_21","type":"color","name":"Left Trunk Crystal","u":0.2606,"v":0.1646,"rx":0.03,"ry":0.095,"selective":true,"hitRadius":1.32,"subtlety":3,"hueDeg":-125},{"key":"cc_22","type":"color","name":"Pink Bough Blossom","u":0.8607,"v":0.52,"rx":0.03,"ry":0.095,"selective":true,"hitRadius":1.32,"subtlety":1,"hueDeg":115},{"key":"cc_23","type":"dim","name":"Lantern Trio Glow","u":0.9823,"v":0.3804,"rx":0.026,"ry":0.085,"selective":true,"hitRadius":1.32,"subtlety":2},{"key":"cc_24","type":"color","name":"Distant Canopy Spire","u":0.7921,"v":0.4136,"rx":0.03,"ry":0.095,"selective":true,"hitRadius":1.32,"subtlety":3,"hueDeg":150},{"key":"cc_25","type":"mirror","name":"Vine Bridge Moss","u":0.2831,"v":0.6333,"rx":0.032,"ry":0.095,"selective":true,"hitRadius":1.32,"subtlety":4},{"key":"cc_26","type":"color","name":"Lynx Starlight Fur","u":0.6254,"v":0.7173,"rx":0.03,"ry":0.095,"selective":true,"hitRadius":1.32,"subtlety":2,"hueDeg":165},{"key":"cc_27","type":"color","name":"Upper Left Chimes","u":0.6117,"v":0.2524,"rx":0.03,"ry":0.095,"selective":true,"hitRadius":1.32,"subtlety":5,"hueDeg":-125},{"key":"cc_28","type":"dim","name":"Right Canopy Vines","u":0.4318,"v":0.6636,"rx":0.026,"ry":0.085,"selective":true,"hitRadius":1.32,"subtlety":1},{"key":"cc_29","type":"color","name":"Lower Bough Lantern","u":0.7118,"v":0.8755,"rx":0.03,"ry":0.095,"selective":true,"hitRadius":1.32,"subtlety":2,"hueDeg":-150},{"key":"cc_30","type":"scale_patch","name":"Emerald Prism Tip","u":0.7306,"v":0.6138,"rx":0.026,"ry":0.085,"selective":true,"hitRadius":1.32,"subtlety":4},{"key":"cc_31","type":"color","name":"Orchid Heart Glow","u":0.7343,"v":0.4048,"rx":0.03,"ry":0.095,"selective":true,"hitRadius":1.32,"subtlety":1,"hueDeg":135},{"key":"cc_32","type":"color","name":"Twilight Tree Mist","u":0.3402,"v":0.1372,"rx":0.03,"ry":0.095,"selective":true,"hitRadius":1.32,"subtlety":2,"hueDeg":165},{"key":"cc_33","type":"dim","name":"Skybridge Mushrooms","u":0.3256,"v":0.3911,"rx":0.026,"ry":0.085,"selective":true,"hitRadius":1.32,"subtlety":3},{"key":"cc_34","type":"color","name":"Star-Lit Leaf Cluster","u":0.1859,"v":0.394,"rx":0.03,"ry":0.095,"selective":true,"hitRadius":1.32,"subtlety":1,"hueDeg":115},{"key":"cc_35","type":"mirror","name":"Nebula Ribbon Crest","u":0.8859,"v":0.2935,"rx":0.032,"ry":0.095,"selective":true,"hitRadius":1.32,"subtlety":4},{"key":"cc_36","type":"color","name":"Canopy Firefly Cluster","u":0.9852,"v":0.644,"rx":0.03,"ry":0.095,"selective":true,"hitRadius":1.32,"subtlety":5,"hueDeg":150}]});
-window.SGPanoEngine.registerWorld("temple_ruins", {"noAutoPool":true,"meta":{"id":"temple_ruins","name":"Virgo Temple Ruins","subtitle":"Ancient mossy zodiac arches, glowing braziers, and celestial astrolabes.","panoFile":"assets/pano_temple_ruins.webp","skyCap":"#081021","accent":"#5eead4"},"candidates":[{"key":"tr_1","type":"color","name":"Golden Astrolabe Pedestal","u":0.9205,"v":0.4868,"rx":0.03,"ry":0.095,"selective":true,"hitRadius":1.32,"subtlety":1,"hueDeg":135},{"key":"tr_2","type":"color","name":"Starlight Basin Crane","u":0.6356,"v":0.4878,"rx":0.03,"ry":0.095,"selective":true,"hitRadius":1.32,"subtlety":2,"hueDeg":165},{"key":"tr_3","type":"dim","name":"Left Temple Lotus","u":0.59,"v":0.854,"rx":0.026,"ry":0.085,"selective":true,"hitRadius":1.32,"subtlety":3},{"key":"tr_4","type":"color","name":"Basin Turquoise Mushrooms","u":0.7054,"v":0.1831,"rx":0.03,"ry":0.095,"selective":true,"hitRadius":1.32,"subtlety":1,"hueDeg":115},{"key":"tr_5","type":"mirror","name":"Fluted Marble Pillar","u":0.8077,"v":0.1372,"rx":0.032,"ry":0.095,"selective":true,"hitRadius":1.32,"subtlety":4},{"key":"tr_6","type":"color","name":"Floating Basin Lotuses","u":0.149,"v":0.7808,"rx":0.03,"ry":0.095,"selective":true,"hitRadius":1.32,"subtlety":3,"hueDeg":150},{"key":"tr_7","type":"color","name":"Broken Arch Nebula","u":0.7858,"v":0.6343,"rx":0.03,"ry":0.095,"selective":true,"hitRadius":1.32,"subtlety":1,"hueDeg":135},{"key":"tr_8","type":"dim","name":"Moss-Draped Column","u":0.4132,"v":0.7983,"rx":0.026,"ry":0.085,"selective":true,"hitRadius":1.32,"subtlety":2},{"key":"tr_9","type":"color","name":"Right Basin Blooms","u":0.3365,"v":0.1372,"rx":0.03,"ry":0.095,"selective":true,"hitRadius":1.32,"subtlety":5,"hueDeg":-125},{"key":"tr_10","type":"scale_patch","name":"Temple Water Reflection","u":0.3378,"v":0.7612,"rx":0.026,"ry":0.085,"selective":true,"hitRadius":1.32,"subtlety":4},{"key":"tr_11","type":"color","name":"Vine-Wrapped Capital","u":0.276,"v":0.5034,"rx":0.03,"ry":0.095,"selective":true,"hitRadius":1.32,"subtlety":2,"hueDeg":-150},{"key":"tr_12","type":"color","name":"Outer Courtyard Orchids","u":0.2777,"v":0.6694,"rx":0.03,"ry":0.095,"selective":true,"hitRadius":1.32,"subtlety":3,"hueDeg":150},{"key":"tr_13","type":"dim","name":"Ivory Spirit Stag","u":0.0487,"v":0.7329,"rx":0.026,"ry":0.085,"selective":true,"hitRadius":1.32,"subtlety":1},{"key":"tr_14","type":"color","name":"Left Temple Brazier","u":0.5463,"v":0.7583,"rx":0.03,"ry":0.095,"selective":true,"hitRadius":1.32,"subtlety":2,"hueDeg":165},{"key":"tr_15","type":"mirror","name":"Right Temple Brazier","u":0.256,"v":0.2202,"rx":0.032,"ry":0.095,"selective":true,"hitRadius":1.32,"subtlety":4},{"key":"tr_16","type":"color","name":"Crescent Moon Archway","u":0.7789,"v":0.3384,"rx":0.03,"ry":0.095,"selective":true,"hitRadius":1.32,"subtlety":1,"hueDeg":115},{"key":"tr_17","type":"color","name":"Carved Wheat Relief","u":0.235,"v":0.8296,"rx":0.03,"ry":0.095,"selective":true,"hitRadius":1.32,"subtlety":2,"hueDeg":-150},{"key":"tr_18","type":"dim","name":"Sanctuary Stone Steps","u":0.1984,"v":0.7183,"rx":0.026,"ry":0.085,"selective":true,"hitRadius":1.32,"subtlety":5},{"key":"tr_19","type":"color","name":"Glowing Cyan Step Ferns","u":0.6881,"v":0.7163,"rx":0.03,"ry":0.095,"selective":true,"hitRadius":1.32,"subtlety":1,"hueDeg":135},{"key":"tr_20","type":"scale_patch","name":"Violet Terrace Orchids","u":0.0905,"v":0.6138,"rx":0.026,"ry":0.085,"selective":true,"hitRadius":1.32,"subtlety":4},{"key":"tr_21","type":"color","name":"Hanging Temple Lotuses","u":0.9845,"v":0.8062,"rx":0.03,"ry":0.095,"selective":true,"hitRadius":1.32,"subtlety":3,"hueDeg":-125},{"key":"tr_22","type":"color","name":"Archway Nebula Glow","u":0.9657,"v":0.2681,"rx":0.03,"ry":0.095,"selective":true,"hitRadius":1.32,"subtlety":1,"hueDeg":115},{"key":"tr_23","type":"dim","name":"Left Brazier Pedestal","u":0.8649,"v":0.6753,"rx":0.026,"ry":0.085,"selective":true,"hitRadius":1.32,"subtlety":2},{"key":"tr_24","type":"color","name":"Right Brazier Pedestal","u":0.9257,"v":0.8716,"rx":0.03,"ry":0.095,"selective":true,"hitRadius":1.32,"subtlety":3,"hueDeg":150},{"key":"tr_25","type":"mirror","name":"Courtyard Glow Moss","u":0.3329,"v":0.3823,"rx":0.032,"ry":0.095,"selective":true,"hitRadius":1.32,"subtlety":4},{"key":"tr_26","type":"color","name":"Pillar Star-Vines","u":0.4879,"v":0.4058,"rx":0.03,"ry":0.095,"selective":true,"hitRadius":1.32,"subtlety":2,"hueDeg":165},{"key":"tr_27","type":"color","name":"Shallow Basin Ripples","u":0.7606,"v":0.5005,"rx":0.03,"ry":0.095,"selective":true,"hitRadius":1.32,"subtlety":5,"hueDeg":-125},{"key":"tr_28","type":"dim","name":"Stag Crown Aura","u":0.2499,"v":0.3706,"rx":0.026,"ry":0.085,"selective":true,"hitRadius":1.32,"subtlety":1},{"key":"tr_29","type":"color","name":"Upper Canopy Vines","u":0.8243,"v":0.521,"rx":0.03,"ry":0.095,"selective":true,"hitRadius":1.32,"subtlety":2,"hueDeg":-150},{"key":"tr_30","type":"scale_patch","name":"Left Archway Relief","u":0.6517,"v":0.1919,"rx":0.026,"ry":0.085,"selective":true,"hitRadius":1.32,"subtlety":4},{"key":"tr_31","type":"color","name":"Right Archway Relief","u":0.1932,"v":0.2671,"rx":0.03,"ry":0.095,"selective":true,"hitRadius":1.32,"subtlety":1,"hueDeg":135},{"key":"tr_32","type":"color","name":"Step-Edge Mushrooms","u":0.4232,"v":0.5181,"rx":0.03,"ry":0.095,"selective":true,"hitRadius":1.32,"subtlety":2,"hueDeg":165},{"key":"tr_33","type":"dim","name":"Temple Rim Lanterns","u":0.4,"v":0.2739,"rx":0.026,"ry":0.085,"selective":true,"hitRadius":1.32,"subtlety":3},{"key":"tr_34","type":"color","name":"Courtyard Orchid Spray","u":0.8649,"v":0.4214,"rx":0.03,"ry":0.095,"selective":true,"hitRadius":1.32,"subtlety":1,"hueDeg":115},{"key":"tr_35","type":"mirror","name":"Basin Starlight Shimmer","u":0.4896,"v":0.5571,"rx":0.032,"ry":0.095,"selective":true,"hitRadius":1.32,"subtlety":4},{"key":"tr_36","type":"color","name":"Ancient Flagstone Glow","u":0.1412,"v":0.2251,"rx":0.03,"ry":0.095,"selective":true,"hitRadius":1.32,"subtlety":5,"hueDeg":150}]});
+// Second Glance — Virgo Realm 5 Painted 360° Scenes (Hand-Verified Zero-Sticker Pools)
+window.SGPanoEngine.registerWorld("lotus_lake", {"noAutoPool":true,"meta":{"id":"lotus_lake","name":"Moonlit Lotus Lake","subtitle":"Mirror lagoon of giant glowing lotuses, star-koi, and moon herons.","panoFile":"assets/pano_lotus_lake.webp","skyFile":"assets/sky_lotus_lake.webp","paintA":"assets/lotus_lake_paint_A.webp","paintB":"assets/lotus_lake_paint_B.webp","skyCap":"#071022","accent":"#5eead4"},"candidates":[{"key":"heron_owl","type":"paint","op":"swap","name":"Snowy Star-Owl","u":0.1694,"v":0.3252,"rx":0.0288,"ry":0.1436,"pbox":[360,80,640,480],"hitRadius":1.38,"subtlety":1},{"key":"fawn_gone","type":"paint","op":"remove","name":"Golden Spirit Fawn","u":0.8066,"v":0.3799,"rx":0.0354,"ry":0.0957,"pbox":[2990,160,640,480],"hitRadius":1.38,"subtlety":1},{"key":"float_lantern","type":"paint","op":"add","name":"Floating Star Lantern","u":0.3398,"v":0.6748,"rx":0.019,"ry":0.0898,"pbox":[1080,440,640,480],"hitRadius":1.38,"subtlety":1},{"key":"pink_koi_rm","type":"paint","op":"remove","name":"Pink Star-Koi","u":0.3577,"v":0.8252,"rx":0.0281,"ry":0.0508,"pbox":[1310,753,310,184],"hitRadius":1.38,"subtlety":1},{"key":"mid_lotus_rm","type":"paint","op":"remove","name":"Midground Pink Lotus","u":0.3833,"v":0.6738,"rx":0.0225,"ry":0.0566,"pbox":[1438,592,264,196],"hitRadius":1.38,"subtlety":1},{"key":"path_lotus_rm","type":"paint","op":"remove","name":"Glow-Pond Lotus","u":0.6628,"v":0.7861,"rx":0.019,"ry":0.0449,"pbox":[2597,719,236,172],"hitRadius":1.38,"subtlety":3},{"key":"top_koi_add","type":"paint","op":"add","name":"Upper Cyan Koi","u":0.2429,"v":0.6787,"rx":0.0281,"ry":0.0488,"pbox":[840,605,310,180],"hitRadius":1.38,"subtlety":1},{"key":"shore_lotus_a","type":"paint","op":"add","name":"Left Bank Lotus","u":0.0427,"v":0.6104,"rx":0.021,"ry":0.0488,"pbox":[49,535,252,180],"hitRadius":1.38,"subtlety":1},{"key":"far_lotus_add","type":"paint","op":"add","name":"Distant Pond Lotus","u":0.4407,"v":0.5713,"rx":0.0159,"ry":0.0391,"pbox":[1700,505,210,160],"hitRadius":1.38,"subtlety":3},{"key":"shroom_dim_l","type":"paint","op":"dim","name":"Left Bank Mushrooms","u":0.1233,"v":0.5029,"rx":0.0215,"ry":0.0635,"pbox":[389,422,232,186],"hitRadius":1.38,"subtlety":2},{"key":"path_lamp_dim","type":"paint","op":"dim","name":"Stepping-Stone Lantern","u":0.719,"v":0.9229,"rx":0.0151,"ry":0.0547,"pbox":[2855,861,180,163],"hitRadius":1.38,"subtlety":4},{"key":"path_lamp_r","type":"paint","op":"dim","name":"Right Path Lantern","u":0.8301,"v":0.8672,"rx":0.0146,"ry":0.0508,"pbox":[3312,808,176,160],"hitRadius":1.38,"subtlety":4},{"key":"orchid_dim_c","type":"paint","op":"dim","name":"Blue Pond Orchids","u":0.5725,"v":0.7959,"rx":0.0305,"ry":0.0879,"pbox":[2192,697,306,236],"hitRadius":1.38,"subtlety":2},{"key":"big_koi_mir","type":"paint","op":"mirror","name":"Large Cyan Koi","u":0.2454,"v":0.8398,"rx":0.033,"ry":0.0664,"pbox":[842,764,326,192],"hitRadius":1.38,"subtlety":3},{"key":"bot_koi_mir","type":"paint","op":"mirror","name":"Lower Cyan Koi","u":0.3369,"v":0.9326,"rx":0.0288,"ry":0.0527,"pbox":[1234,873,292,151],"hitRadius":1.38,"subtlety":5},{"key":"fall_l_mir","type":"paint","op":"mirror","name":"Left Nebula Waterfall","u":0.6628,"v":0.3223,"rx":0.0208,"ry":0.1123,"pbox":[2602,187,226,286],"hitRadius":1.38,"subtlety":5},{"key":"orchid_r_mir","type":"paint","op":"mirror","name":"Right Bank Orchids","u":0.9644,"v":0.708,"rx":0.0305,"ry":0.1074,"pbox":[3797,587,299,276],"hitRadius":1.38,"subtlety":5},{"key":"giant_lotus_l","type":"paint","op":"scale_patch","name":"Left Giant Lotus","u":0.0891,"v":0.7617,"rx":0.0378,"ry":0.0957,"pbox":[182,654,366,252],"hitRadius":1.38,"subtlety":3},{"key":"giant_lotus_c","type":"paint","op":"scale_patch","name":"Center Giant Lotus","u":0.4688,"v":0.7666,"rx":0.0378,"ry":0.0996,"pbox":[1737,655,366,260],"hitRadius":1.38,"subtlety":3},{"key":"sm_lotus_r","type":"paint","op":"scale_patch","name":"Violet Bridge Lotus","u":0.8801,"v":0.7637,"rx":0.0176,"ry":0.0449,"pbox":[3505,708,200,148],"hitRadius":1.38,"subtlety":4},{"key":"koi_col_l","type":"paint","op":"color","name":"Bottom-Left Cyan Koi","u":0.1941,"v":0.9258,"rx":0.0269,"ry":0.0508,"pbox":[657,868,276,156],"hitRadius":1.38,"subtlety":2},{"key":"koi_col_mid","type":"paint","op":"color","name":"Midstream Cyan Koi","u":0.3174,"v":0.7666,"rx":0.0269,"ry":0.0527,"pbox":[1162,703,276,164],"hitRadius":1.38,"subtlety":2},{"key":"shroom_col_l","type":"paint","op":"color","name":"Mossy Tree Mushrooms","u":0.0378,"v":0.4102,"rx":0.0256,"ry":0.083,"pbox":[22,307,266,226],"hitRadius":1.38,"subtlety":4},{"key":"orchid_col_r","type":"paint","op":"color","name":"Purple Bank Orchid","u":0.9802,"v":0.7764,"rx":0.0208,"ry":0.0635,"pbox":[3902,702,194,186],"hitRadius":1.38,"subtlety":4},{"key":"lotus_col_br","type":"paint","op":"color","name":"Pathside Violet Lotus","u":0.6775,"v":0.6934,"rx":0.0166,"ry":0.043,"pbox":[2679,638,192,144],"hitRadius":1.38,"subtlety":4},{"key":"fall_r_col","type":"paint","op":"color","name":"Right Cliff Waterfall","u":0.8582,"v":0.3418,"rx":0.0208,"ry":0.1025,"pbox":[3402,217,226,266],"hitRadius":1.38,"subtlety":4}]});
+window.SGPanoEngine.registerWorld("waterfall_grotto", {"noAutoPool":true,"meta":{"id":"waterfall_grotto","name":"Bioluminescent Waterfall Grotto","subtitle":"Mist-filled crystal cavern of glowing owls, spirit otters, and cascading waterfalls.","panoFile":"assets/pano_waterfall_grotto.webp","skyFile":"assets/sky_waterfall_grotto.webp","paintA":"assets/waterfall_grotto_paint_A.webp","paintB":"assets/waterfall_grotto_paint_B.webp","skyCap":"#061524","accent":"#38bdf8"},"candidates":[{"key":"owl_fox","type":"paint","op":"swap","name":"Crystal Spirit Fox","u":0.209,"v":0.584,"rx":0.0291,"ry":0.1523,"pbox":[500,340,640,480],"hitRadius":1.38,"subtlety":1},{"key":"otter_gone","type":"paint","op":"remove","name":"Teal Spirit Otter","u":0.8486,"v":0.6416,"rx":0.0432,"ry":0.1025,"pbox":[3150,410,640,480],"hitRadius":1.38,"subtlety":1},{"key":"pool_lotus_ad","type":"paint","op":"add","name":"Floating Star Lotus","u":0.3105,"v":0.7822,"rx":0.0356,"ry":0.1113,"pbox":[900,500,640,480],"hitRadius":1.38,"subtlety":1},{"key":"bot_lotus_l","type":"paint","op":"remove","name":"Foreground Pink Lotus","u":0.5774,"v":0.8887,"rx":0.0281,"ry":0.0605,"pbox":[2210,808,310,204],"hitRadius":1.38,"subtlety":1},{"key":"bot_lotus_r","type":"paint","op":"remove","name":"Right Pool Lotus","u":0.6799,"v":0.8643,"rx":0.0256,"ry":0.0566,"pbox":[2640,787,290,196],"hitRadius":1.38,"subtlety":1},{"key":"far_lotus_rm","type":"paint","op":"remove","name":"Otter-Side Lotus","u":0.7856,"v":0.8154,"rx":0.02,"ry":0.0469,"pbox":[3096,747,244,176],"hitRadius":1.38,"subtlety":3},{"key":"mid_lotus_a","type":"paint","op":"add","name":"Center Stream Lotus","u":0.6335,"v":0.7666,"rx":0.0195,"ry":0.0469,"pbox":[2475,697,240,176],"hitRadius":1.38,"subtlety":1},{"key":"hang_lamp_a","type":"paint","op":"add","name":"Upper Grotto Lantern","u":0.4871,"v":0.2979,"rx":0.0142,"ry":0.0723,"pbox":[1897,191,196,228],"hitRadius":1.38,"subtlety":1},{"key":"shroom_mid_a","type":"paint","op":"add","name":"Poolside Mushrooms","u":0.3918,"v":0.8184,"rx":0.0225,"ry":0.0625,"pbox":[1473,734,264,208],"hitRadius":1.38,"subtlety":3},{"key":"big_lamp_dim","type":"paint","op":"dim","name":"Hanging Brass Lantern","u":0.5652,"v":0.3027,"rx":0.019,"ry":0.0957,"pbox":[2209,184,212,252],"hitRadius":1.38,"subtlety":2},{"key":"right_lamp_d","type":"paint","op":"dim","name":"Trailside Lantern","u":0.9497,"v":0.3955,"rx":0.0159,"ry":0.0762,"pbox":[3797,299,186,212],"hitRadius":1.38,"subtlety":2},{"key":"owl_lamp_dim","type":"paint","op":"dim","name":"Boulder Base Lantern","u":0.1843,"v":0.8691,"rx":0.0159,"ry":0.0547,"pbox":[662,806,186,168],"hitRadius":1.38,"subtlety":4},{"key":"shroom_l_dim","type":"paint","op":"dim","name":"Left Cavern Mushrooms","u":0.0818,"v":0.7715,"rx":0.0215,"ry":0.0664,"pbox":[219,694,232,192],"hitRadius":1.38,"subtlety":2},{"key":"cryst_main_m","type":"paint","op":"mirror","name":"Tall Cyan Crystal","u":0.5505,"v":0.5322,"rx":0.0281,"ry":0.1416,"pbox":[2112,372,286,346],"hitRadius":1.38,"subtlety":3},{"key":"cryst_r_mir","type":"paint","op":"mirror","name":"Twin Emerald Crystals","u":0.6116,"v":0.4346,"rx":0.0244,"ry":0.1055,"pbox":[2377,309,256,272],"hitRadius":1.38,"subtlety":3},{"key":"shroom_bot_m","type":"paint","op":"mirror","name":"Glowing Pool Mushroom","u":0.2429,"v":0.8643,"rx":0.0215,"ry":0.0625,"pbox":[879,793,232,184],"hitRadius":1.38,"subtlety":5},{"key":"fall_r_mir","type":"paint","op":"mirror","name":"Far Grotto Waterfall","u":0.78,"v":0.4932,"rx":0.0232,"ry":0.0928,"pbox":[3072,382,246,246],"hitRadius":1.38,"subtlety":5},{"key":"cryst_far_sc","type":"paint","op":"scale_patch","name":"Ridge Crystal Spire","u":0.6775,"v":0.4932,"rx":0.019,"ry":0.0801,"pbox":[2669,395,212,220],"hitRadius":1.38,"subtlety":4},{"key":"cryst_tr_sc","type":"paint","op":"scale_patch","name":"Trail Crystal Cluster","u":0.9058,"v":0.4932,"rx":0.02,"ry":0.084,"pbox":[3600,391,220,228],"hitRadius":1.38,"subtlety":3},{"key":"orchid_l_sc","type":"paint","op":"scale_patch","name":"Left Violet Orchid","u":0.05,"v":0.8301,"rx":0.0232,"ry":0.0723,"pbox":[82,748,246,204],"hitRadius":1.38,"subtlety":4},{"key":"orchid_mid_c","type":"paint","op":"color","name":"Violet Bank Orchids","u":0.4541,"v":0.7861,"rx":0.0293,"ry":0.0801,"pbox":[1712,695,296,220],"hitRadius":1.38,"subtlety":2},{"key":"orchid_r_col","type":"paint","op":"color","name":"Purple Rock Orchid","u":0.4956,"v":0.8057,"rx":0.0232,"ry":0.0742,"pbox":[1907,721,246,208],"hitRadius":1.38,"subtlety":4},{"key":"cryst_l_col","type":"paint","op":"color","name":"Left Amethyst Spire","u":0.0256,"v":0.6885,"rx":0.0232,"ry":0.1074,"pbox":[0,567,228,276],"hitRadius":1.38,"subtlety":2},{"key":"lotus_sm_col","type":"paint","op":"color","name":"Midstream Pink Lotus","u":0.7141,"v":0.7373,"rx":0.0151,"ry":0.0391,"pbox":[2835,687,180,136],"hitRadius":1.38,"subtlety":4},{"key":"trail_fl_col","type":"paint","op":"color","name":"Trailside Violet Bloom","u":0.9583,"v":0.5449,"rx":0.0215,"ry":0.0625,"pbox":[3809,466,232,184],"hitRadius":1.38,"subtlety":4},{"key":"fall_m_col","type":"paint","op":"color","name":"Center Cavern Falls","u":0.3943,"v":0.4004,"rx":0.0281,"ry":0.1611,"pbox":[1472,217,286,386],"hitRadius":1.38,"subtlety":4}]});
+window.SGPanoEngine.registerWorld("crystal_canopy", {"noAutoPool":true,"meta":{"id":"crystal_canopy","name":"Crystal Canopy Skybridge","subtitle":"High mossy tree bridges, hanging crystal chimes, and golden lynx guardians.","panoFile":"assets/pano_crystal_canopy.webp","skyFile":"assets/sky_crystal_canopy.webp","paintA":"assets/crystal_canopy_paint_A.webp","paintB":"assets/crystal_canopy_paint_B.webp","skyCap":"#0a1628","accent":"#34d399"},"candidates":[{"key":"lynx_dragon","type":"paint","op":"swap","name":"Starlight Dragonet","u":0.7759,"v":0.5508,"rx":0.0444,"ry":0.1104,"pbox":[2850,320,640,480],"hitRadius":1.38,"subtlety":1},{"key":"bird_gone","type":"paint","op":"remove","name":"Celestial Canopy Bird","u":0.2673,"v":0.3721,"rx":0.053,"ry":0.1484,"pbox":[760,160,640,480],"hitRadius":1.38,"subtlety":1},{"key":"amber_lamp_a","type":"paint","op":"add","name":"Hanging Amber Lantern","u":0.3523,"v":0.5596,"rx":0.0203,"ry":0.1143,"pbox":[1220,400,640,480],"hitRadius":1.38,"subtlety":1},{"key":"orb_lamp_l_r","type":"paint","op":"remove","name":"Upper-Left Globe Lamp","u":0.1086,"v":0.2227,"rx":0.0166,"ry":0.0723,"pbox":[337,114,216,228],"hitRadius":1.38,"subtlety":1},{"key":"bot_lamp_rm","type":"paint","op":"remove","name":"Lower Hanging Lantern","u":0.1655,"v":0.8447,"rx":0.0181,"ry":0.0703,"pbox":[564,753,228,224],"hitRadius":1.38,"subtlety":1},{"key":"mid_orchid_r","type":"paint","op":"remove","name":"Skybridge Orchid","u":0.4309,"v":0.6494,"rx":0.0225,"ry":0.0664,"pbox":[1633,557,264,216],"hitRadius":1.38,"subtlety":3},{"key":"orb_lamp_2_a","type":"paint","op":"add","name":"Second Canopy Lamp","u":0.1355,"v":0.2002,"rx":0.0151,"ry":0.0664,"pbox":[453,97,204,216],"hitRadius":1.38,"subtlety":1},{"key":"bot_orch_a","type":"paint","op":"add","name":"Lower Violet Orchid","u":0.4138,"v":0.8789,"rx":0.02,"ry":0.0625,"pbox":[1573,796,244,208],"hitRadius":1.38,"subtlety":3},{"key":"chime_r_add","type":"paint","op":"add","name":"Right Amber Chime","u":0.7124,"v":0.874,"rx":0.0161,"ry":0.0957,"pbox":[2812,757,212,267],"hitRadius":1.38,"subtlety":1},{"key":"big_orb_dim","type":"paint","op":"dim","name":"Center Globe Lantern","u":0.4683,"v":0.249,"rx":0.021,"ry":0.084,"pbox":[1804,141,228,228],"hitRadius":1.38,"subtlety":2},{"key":"chime_c_dim","type":"paint","op":"dim","name":"Trunk Crystal Chime","u":0.5566,"v":0.5322,"rx":0.0166,"ry":0.1221,"pbox":[2184,392,192,306],"hitRadius":1.38,"subtlety":2},{"key":"chime_top_d","type":"paint","op":"dim","name":"Upper Branch Lantern","u":0.6116,"v":0.2588,"rx":0.0146,"ry":0.0859,"pbox":[2417,149,176,232],"hitRadius":1.38,"subtlety":4},{"key":"bot_lamp2_d","type":"paint","op":"dim","name":"Deep Canopy Lantern","u":0.304,"v":0.9229,"rx":0.0159,"ry":0.0605,"pbox":[1152,855,186,169],"hitRadius":1.38,"subtlety":4},{"key":"giant_orch_l","type":"paint","op":"mirror","name":"Left Giant Orchid","u":0.0525,"v":0.708,"rx":0.0403,"ry":0.1416,"pbox":[22,552,386,346],"hitRadius":1.38,"subtlety":3},{"key":"giant_orch_c","type":"paint","op":"mirror","name":"Center Giant Orchid","u":0.5017,"v":0.7666,"rx":0.0378,"ry":0.1318,"pbox":[1872,622,366,326],"hitRadius":1.38,"subtlety":3},{"key":"cryst_tall_m","type":"paint","op":"mirror","name":"Tall Canopy Crystal","u":0.5139,"v":0.459,"rx":0.0225,"ry":0.1465,"pbox":[1985,292,240,356],"hitRadius":1.38,"subtlety":3},{"key":"cryst_bot_m","type":"paint","op":"mirror","name":"Lower-Left Crystal","u":0.1086,"v":0.8545,"rx":0.0239,"ry":0.1123,"pbox":[319,732,252,286],"hitRadius":1.38,"subtlety":5},{"key":"cryst_mid_sc","type":"paint","op":"scale_patch","name":"Branch Crystal Spire","u":0.4602,"v":0.4297,"rx":0.02,"ry":0.1025,"pbox":[1775,307,220,266],"hitRadius":1.38,"subtlety":3},{"key":"cryst_ul_sc","type":"paint","op":"scale_patch","name":"Upper-Left Crystal","u":0.0378,"v":0.2637,"rx":0.0208,"ry":0.1094,"pbox":[42,130,226,280],"hitRadius":1.38,"subtlety":4},{"key":"shroom_r_sc","type":"paint","op":"scale_patch","name":"Blue Canopy Mushrooms","u":0.675,"v":0.5127,"rx":0.019,"ry":0.0508,"pbox":[2659,445,212,160],"hitRadius":1.38,"subtlety":4},{"key":"cryst_cl_col","type":"paint","op":"color","name":"Left Crystal Cluster","u":0.0684,"v":0.4346,"rx":0.0232,"ry":0.1025,"pbox":[157,312,246,266],"hitRadius":1.38,"subtlety":2},{"key":"cryst_br_col","type":"paint","op":"color","name":"Mid-Trunk Crystals","u":0.4834,"v":0.5762,"rx":0.0256,"ry":0.0977,"pbox":[1847,462,266,256],"hitRadius":1.38,"subtlety":2},{"key":"orch_l_col","type":"paint","op":"color","name":"Pink Branch Blooms","u":0.116,"v":0.5176,"rx":0.0244,"ry":0.0664,"pbox":[347,434,256,192],"hitRadius":1.38,"subtlety":4},{"key":"shroom_fr_c","type":"paint","op":"color","name":"Right-Branch Mushrooms","u":0.8972,"v":0.4736,"rx":0.02,"ry":0.0635,"pbox":[3565,392,220,186],"hitRadius":1.38,"subtlety":4},{"key":"chime_r2_col","type":"paint","op":"color","name":"Far-Right Lantern","u":0.968,"v":0.21,"rx":0.0151,"ry":0.0928,"pbox":[3875,92,180,246],"hitRadius":1.38,"subtlety":4},{"key":"chime_bot_c","type":"paint","op":"color","name":"Hanging Star Chime","u":0.625,"v":0.7275,"rx":0.0156,"ry":0.1025,"pbox":[2468,612,184,266],"hitRadius":1.38,"subtlety":4}]});
+window.SGPanoEngine.registerWorld("temple_ruins", {"noAutoPool":true,"meta":{"id":"temple_ruins","name":"Starlight Temple Ruins","subtitle":"Moss-draped celestial colonnade, flaming braziers, and the Ivory Spirit Stag.","panoFile":"assets/pano_temple_ruins.webp","skyFile":"assets/sky_temple_ruins.webp","paintA":"assets/temple_ruins_paint_A.webp","paintB":"assets/temple_ruins_paint_B.webp","skyCap":"#0c0f26","accent":"#fbbf24"},"candidates":[{"key":"stag_winged","type":"paint","op":"swap","name":"Winged Spirit Stag","u":0.78,"v":0.5625,"rx":0.0452,"ry":0.1943,"pbox":[2870,320,640,480],"hitRadius":1.38,"subtlety":1},{"key":"crane_gone","type":"paint","op":"remove","name":"Starlight Basin Crane","u":0.3484,"v":0.7012,"rx":0.0281,"ry":0.1533,"pbox":[1100,420,640,480],"hitRadius":1.38,"subtlety":1},{"key":"temple_owl_a","type":"paint","op":"add","name":"Golden Temple Owl","u":0.6917,"v":0.6445,"rx":0.0266,"ry":0.1367,"pbox":[2440,450,640,480],"hitRadius":1.38,"subtlety":1},{"key":"pool_lot_l_r","type":"paint","op":"remove","name":"Poolside Pink Lotus","u":0.2356,"v":0.8057,"rx":0.02,"ry":0.0488,"pbox":[843,735,244,180],"hitRadius":1.38,"subtlety":1},{"key":"pool_lot_r_r","type":"paint","op":"remove","name":"Right Basin Lotus","u":0.3845,"v":0.7959,"rx":0.021,"ry":0.0508,"pbox":[1449,723,252,184],"hitRadius":1.38,"subtlety":1},{"key":"hang_lot_rm","type":"paint","op":"remove","name":"Hanging Star Lotus","u":0.9656,"v":0.2637,"rx":0.019,"ry":0.0625,"pbox":[3837,166,236,208],"hitRadius":1.38,"subtlety":3},{"key":"mid_lot_add","type":"paint","op":"add","name":"Basin Edge Lotus","u":0.199,"v":0.6982,"rx":0.0156,"ry":0.043,"pbox":[711,631,208,168],"hitRadius":1.38,"subtlety":1},{"key":"far_lot_add","type":"paint","op":"add","name":"Colonnade Pink Lotus","u":0.4614,"v":0.5908,"rx":0.0159,"ry":0.043,"pbox":[1785,521,210,168],"hitRadius":1.38,"subtlety":3},{"key":"shroom_r_add","type":"paint","op":"add","name":"Poolside Blue Mushroom","u":0.4138,"v":0.7793,"rx":0.0181,"ry":0.0566,"pbox":[1581,700,228,196],"hitRadius":1.38,"subtlety":1},{"key":"brazier_l_d","type":"paint","op":"dim","name":"Left Temple Brazier","u":0.6372,"v":0.4736,"rx":0.0225,"ry":0.0898,"pbox":[2490,365,240,240],"hitRadius":1.38,"subtlety":2},{"key":"brazier_r_d","type":"paint","op":"dim","name":"Right Temple Brazier","u":0.9192,"v":0.4736,"rx":0.0225,"ry":0.0898,"pbox":[3645,365,240,240],"hitRadius":1.38,"subtlety":2},{"key":"shroom_l_dim","type":"paint","op":"dim","name":"Basin Glow Mushrooms","u":0.1526,"v":0.7568,"rx":0.0281,"ry":0.0762,"pbox":[482,669,286,212],"hitRadius":1.38,"subtlety":2},{"key":"shroom_fr_d","type":"paint","op":"dim","name":"Corner Glow Mushrooms","u":0.9387,"v":0.8447,"rx":0.0281,"ry":0.0801,"pbox":[3702,755,286,220],"hitRadius":1.38,"subtlety":4},{"key":"giant_lot_m","type":"paint","op":"mirror","name":"Left Giant Lotus","u":0.0427,"v":0.7129,"rx":0.0293,"ry":0.082,"pbox":[27,618,296,224],"hitRadius":1.38,"subtlety":3},{"key":"blue_star_m","type":"paint","op":"mirror","name":"Cyan Star-Flower","u":0.5945,"v":0.8252,"rx":0.0281,"ry":0.082,"pbox":[2292,733,286,224],"hitRadius":1.38,"subtlety":3},{"key":"gold_urn_m","type":"paint","op":"mirror","name":"Golden Basin Fountain","u":0.2747,"v":0.6006,"rx":0.0427,"ry":0.1465,"pbox":[922,437,406,356],"hitRadius":1.38,"subtlety":3},{"key":"arch_rel_m","type":"paint","op":"mirror","name":"Carved Arch Relief","u":0.863,"v":0.4346,"rx":0.0244,"ry":0.1152,"pbox":[3407,299,256,292],"hitRadius":1.38,"subtlety":5},{"key":"shroom_st_sc","type":"paint","op":"scale_patch","name":"Stepside Mushrooms","u":0.6946,"v":0.7275,"rx":0.019,"ry":0.0723,"pbox":[2739,643,212,204],"hitRadius":1.38,"subtlety":4},{"key":"sm_lot_b_sc","type":"paint","op":"scale_patch","name":"Center Basin Lotus","u":0.3174,"v":0.7812,"rx":0.0156,"ry":0.043,"pbox":[1208,728,184,144],"hitRadius":1.38,"subtlety":4},{"key":"shroom_ul_sc","type":"paint","op":"scale_patch","name":"Pillar Base Mushroom","u":0.0903,"v":0.6104,"rx":0.0166,"ry":0.0547,"pbox":[274,541,192,168],"hitRadius":1.38,"subtlety":4},{"key":"violet_fl_c","type":"paint","op":"color","name":"Foreground Violets","u":0.5408,"v":0.7373,"rx":0.0378,"ry":0.1025,"pbox":[2032,622,366,266],"hitRadius":1.38,"subtlety":2},{"key":"steps_fl_c","type":"paint","op":"color","name":"Right Temple Blooms","u":0.8655,"v":0.708,"rx":0.0269,"ry":0.0801,"pbox":[3407,615,276,220],"hitRadius":1.38,"subtlety":4},{"key":"gold_rel_l_c","type":"paint","op":"color","name":"Left Golden Alcove","u":0.6873,"v":0.4346,"rx":0.0225,"ry":0.1074,"pbox":[2695,307,240,276],"hitRadius":1.38,"subtlety":4},{"key":"corner_fl_c","type":"paint","op":"color","name":"Far-Right Violets","u":0.9802,"v":0.8252,"rx":0.0208,"ry":0.0762,"pbox":[3902,739,194,212],"hitRadius":1.38,"subtlety":4},{"key":"top_lot_col","type":"paint","op":"color","name":"Upper Hanging Lotus","u":0.9875,"v":0.1465,"rx":0.0146,"ry":0.0508,"pbox":[3957,70,139,160],"hitRadius":1.38,"subtlety":4},{"key":"far_shrm_c","type":"paint","op":"color","name":"Archway Blue Shroom","u":0.3943,"v":0.7031,"rx":0.0142,"ry":0.0488,"pbox":[1529,642,172,156],"hitRadius":1.38,"subtlety":4}]});
 window.SGPanoEngine.registerWorld("forest_deep", {"noAutoPool":true,"meta":{"id":"forest_deep","name":"Astral Canopy","subtitle":"Cosmic tropical rainforest with glowing lotus vines and starlit mist.","panoFile":"assets/pano_forest.webp","skyCap":"#070f22","accent":"#5eead4"},"candidates":[{"key":"fd_1","type":"color","name":"Orchid Blossom Hue Shift","u":0.08,"v":0.76,"rx":0.044,"ry":0.13,"hueDeg":145,"selective":true,"hitRadius":1.35,"subtlety":2},{"key":"fd_2","type":"color","name":"Waterfall Glow Recolored","u":0.31,"v":0.56,"rx":0.04,"ry":0.14,"hueDeg":130,"selective":true,"hitRadius":1.35,"subtlety":2},{"key":"fd_3","type":"color","name":"Hanging Lotuses Recolored","u":0.57,"v":0.28,"rx":0.042,"ry":0.12,"hueDeg":155,"selective":true,"hitRadius":1.3,"subtlety":2},{"key":"fd_4","type":"color","name":"Forest Mushrooms Recolored","u":0.54,"v":0.75,"rx":0.044,"ry":0.13,"hueDeg":150,"selective":true,"hitRadius":1.35,"subtlety":1},{"key":"fd_5","type":"mirror","name":"Mirrored Nebula Swirl","u":0.85,"v":0.28,"rx":0.048,"ry":0.13,"selective":true,"hitRadius":1.4,"subtlety":4},{"key":"fd_6","type":"mirror","name":"Mirrored Stepping Stones","u":0.84,"v":0.78,"rx":0.044,"ry":0.12,"selective":true,"hitRadius":1.35,"subtlety":4},{"key":"fd_7","type":"color","name":"Violet Fern Glow Shifted","u":0.92,"v":0.72,"rx":0.042,"ry":0.13,"hueDeg":140,"selective":true,"hitRadius":1.3,"subtlety":2},{"key":"fd_8","type":"dim","name":"Dimmed Waterfall Mist","u":0.34,"v":0.42,"rx":0.032,"ry":0.1,"selective":true,"hitRadius":1.3,"subtlety":3},{"key":"fd_9","type":"scale_patch","name":"Expanded Moss Orchid","u":0.14,"v":0.66,"rx":0.03,"ry":0.09,"selective":true,"hitRadius":1.3,"subtlety":3},{"key":"fd_10","type":"color","name":"Canopy Lantern Tint","u":0.23,"v":0.36,"rx":0.032,"ry":0.095,"hueDeg":-135,"selective":true,"hitRadius":1.3,"subtlety":2},{"key":"fd_11","type":"dim","name":"Faded Stream Glow","u":0.45,"v":0.74,"rx":0.032,"ry":0.095,"selective":true,"hitRadius":1.3,"subtlety":3},{"key":"fd_12","type":"color","name":"Mossy Bank Mushrooms","u":0.66,"v":0.74,"rx":0.032,"ry":0.095,"hueDeg":160,"selective":true,"hitRadius":1.3,"subtlety":1},{"key":"fd_13","type":"scale_patch","name":"Oversized Canopy Blossom","u":0.39,"v":0.31,"rx":0.03,"ry":0.09,"selective":true,"hitRadius":1.3,"subtlety":3},{"key":"fd_14","type":"dim","name":"Extinguished Star-Vines","u":0.74,"v":0.34,"rx":0.03,"ry":0.095,"selective":true,"hitRadius":1.3,"subtlety":4},{"key":"fd_15","type":"color","name":"Right Bank Spirit Moss","u":0.78,"v":0.7,"rx":0.032,"ry":0.095,"hueDeg":-125,"selective":true,"hitRadius":1.3,"subtlety":2},{"key":"fd_16","type":"mirror","name":"Flipped Canopy Vine Arch","u":0.48,"v":0.48,"rx":0.034,"ry":0.1,"selective":true,"hitRadius":1.3,"subtlety":5},{"key":"fd_x_1","type":"color","name":"Canopy Star-Vine Glow","u":0.3065,"v":0.8071,"rx":0.03,"ry":0.095,"selective":true,"hitRadius":1.32,"subtlety":1,"hueDeg":135},{"key":"fd_x_2","type":"color","name":"Left Root Moss Shimmer","u":0.9154,"v":0.2329,"rx":0.03,"ry":0.095,"selective":true,"hitRadius":1.32,"subtlety":2,"hueDeg":160},{"key":"fd_x_3","type":"dim","name":"Upper Nebula Crest","u":0.0956,"v":0.8677,"rx":0.026,"ry":0.085,"selective":true,"hitRadius":1.32,"subtlety":3},{"key":"fd_x_4","type":"color","name":"Twilight Mist Pocket","u":0.3392,"v":0.2095,"rx":0.03,"ry":0.095,"selective":true,"hitRadius":1.32,"subtlety":1,"hueDeg":115},{"key":"fd_x_5","type":"mirror","name":"Distant Falls Sparkle","u":0.0421,"v":0.7544,"rx":0.032,"ry":0.095,"selective":true,"hitRadius":1.32,"subtlety":4},{"key":"fd_x_6","type":"color","name":"Mossy Arch Blossoms","u":0.274,"v":0.7104,"rx":0.03,"ry":0.095,"selective":true,"hitRadius":1.32,"subtlety":3,"hueDeg":150},{"key":"fd_x_7","type":"color","name":"Deep Forest Orchids","u":0.8285,"v":0.5288,"rx":0.03,"ry":0.095,"selective":true,"hitRadius":1.32,"subtlety":1,"hueDeg":135},{"key":"fd_x_8","type":"dim","name":"Hanging Glow Tendrils","u":0.2233,"v":0.1938,"rx":0.026,"ry":0.085,"selective":true,"hitRadius":1.32,"subtlety":2},{"key":"fd_x_9","type":"color","name":"Emerald Ferns Cluster","u":0.8173,"v":0.355,"rx":0.03,"ry":0.095,"selective":true,"hitRadius":1.32,"subtlety":5,"hueDeg":-130},{"key":"fd_x_10","type":"scale_patch","name":"Riverbank Dew Petals","u":0.8719,"v":0.3765,"rx":0.026,"ry":0.085,"selective":true,"hitRadius":1.32,"subtlety":4},{"key":"fd_x_11","type":"color","name":"Canopy Firefly Drift","u":0.2616,"v":0.855,"rx":0.03,"ry":0.095,"selective":true,"hitRadius":1.32,"subtlety":2,"hueDeg":-145},{"key":"fd_x_12","type":"color","name":"Ancient Bark Rune","u":0.2313,"v":0.4546,"rx":0.03,"ry":0.095,"selective":true,"hitRadius":1.32,"subtlety":3,"hueDeg":150},{"key":"fd_x_13","type":"dim","name":"Violet Mist Swirl","u":0.8756,"v":0.1597,"rx":0.026,"ry":0.085,"selective":true,"hitRadius":1.32,"subtlety":1},{"key":"fd_x_14","type":"color","name":"Crystal Dewdrops","u":0.8881,"v":0.8784,"rx":0.03,"ry":0.095,"selective":true,"hitRadius":1.32,"subtlety":2,"hueDeg":160},{"key":"fd_x_15","type":"mirror","name":"Hollow Trunk Glow","u":0.5592,"v":0.8784,"rx":0.032,"ry":0.095,"selective":true,"hitRadius":1.32,"subtlety":4},{"key":"fd_x_16","type":"color","name":"Moonlit Leaf Canopy","u":0.8241,"v":0.6743,"rx":0.03,"ry":0.095,"selective":true,"hitRadius":1.32,"subtlety":1,"hueDeg":115},{"key":"fd_x_17","type":"color","name":"Shaded Lagoon Shimmer","u":0.5343,"v":0.6226,"rx":0.03,"ry":0.095,"selective":true,"hitRadius":1.32,"subtlety":2,"hueDeg":-145},{"key":"fd_x_18","type":"dim","name":"Lower Bank Mushrooms","u":0.3258,"v":0.4536,"rx":0.026,"ry":0.085,"selective":true,"hitRadius":1.32,"subtlety":5},{"key":"fd_x_19","type":"color","name":"Star-Lit Moss Stone","u":0.3199,"v":0.6743,"rx":0.03,"ry":0.095,"selective":true,"hitRadius":1.32,"subtlety":1,"hueDeg":135},{"key":"fd_x_20","type":"scale_patch","name":"Upper Branch Lanterns","u":0.2762,"v":0.3755,"rx":0.026,"ry":0.085,"selective":true,"hitRadius":1.32,"subtlety":4}]});
 
 ;
@@ -2178,7 +2222,7 @@ window.SGZodiacMap = (function () {
   // Exact required order: Virgo, Taurus, Cancer, Pisces, Aries, Gemini, Leo, Libra, Sagittarius, Capricorn, Aquarius, Scorpio + Ophiuchus
   const REALMS = [
     {
-      id: "virgo", idx: 0, symbol: "♍", name: "Virgo", tier: "Realm I · Playable", color: "#5eead4",
+      id: "virgo", idx: 0, symbol: "♍", name: "Virgo", tier: "Playable Realm · Easy → Master", color: "#5eead4",
       patron: "Astraea", herald: "Spica", theme: "Celestial Rainforest", mascot: "Crystal Stag",
       playable: true, exclusiveReward: "Virgo Harvest Sovereign Wings",
       stars: [[0.18,0.38],[0.30,0.28],[0.45,0.40],[0.62,0.30],[0.78,0.44],[0.54,0.62],[0.34,0.60]],
@@ -2186,7 +2230,7 @@ window.SGZodiacMap = (function () {
       unlockReq: "Unlocked from start"
     },
     {
-      id: "taurus", idx: 1, symbol: "♉", name: "Taurus", tier: "Realm II · Phase 2", color: "#86efac",
+      id: "taurus", idx: 1, symbol: "♉", name: "Taurus", tier: "Realm II · Easy → Master", color: "#86efac",
       patron: "Aldebar", herald: "Maia", theme: "Crystal Bull Meadow", mascot: "Jade Bull",
       playable: false, exclusiveReward: "Taurus Verdant Horn Crown",
       stars: [[0.16,0.30],[0.32,0.46],[0.48,0.48],[0.66,0.36],[0.82,0.28],[0.58,0.66]],
@@ -2194,87 +2238,87 @@ window.SGZodiacMap = (function () {
       unlockReq: "Earn 45 Stars in Virgo · Unlock Planet III"
     },
     {
-      id: "cancer", idx: 2, symbol: "♋", name: "Cancer", tier: "Realm III · Phase 2", color: "#7dd3fc",
+      id: "cancer", idx: 2, symbol: "♋", name: "Cancer", tier: "Realm III · Coming Soon", color: "#7dd3fc",
       patron: "Seleneia", herald: "Acubens", theme: "Moonlit Tide-Pool Shore", mascot: "Pearl Crab",
       playable: false, exclusiveReward: "Cancer Moonpearl Halo",
       stars: [[0.24,0.30],[0.48,0.46],[0.72,0.32],[0.48,0.70]],
       edges: [[0,1],[1,2],[1,3]],
-      unlockReq: "Earn 90 Stars across Realms · Phase 2"
+      unlockReq: "Earn 90 Stars across Realms · Coming Soon"
     },
     {
-      id: "pisces", idx: 3, symbol: "♓", name: "Pisces", tier: "Realm IV · Phase 2", color: "#38bdf8",
+      id: "pisces", idx: 3, symbol: "♓", name: "Pisces", tier: "Realm IV · Coming Soon", color: "#38bdf8",
       patron: "Alrescha", herald: "Nereid", theme: "Bioluminescent Twin-Fish Reef", mascot: "Twin Spirit Koi",
       playable: false, exclusiveReward: "Pisces Twin-Current Wings",
       stars: [[0.16,0.58],[0.30,0.44],[0.48,0.62],[0.66,0.46],[0.82,0.30]],
       edges: [[0,1],[1,2],[2,3],[3,4]],
-      unlockReq: "Earn 135 Stars across Realms · Phase 2"
+      unlockReq: "Earn 135 Stars across Realms · Coming Soon"
     },
     {
-      id: "aries", idx: 4, symbol: "♈", name: "Aries", tier: "Realm V · Phase 3", color: "#fb923c",
+      id: "aries", idx: 4, symbol: "♈", name: "Aries", tier: "Realm V · Coming Soon", color: "#fb923c",
       patron: "Hamal", herald: "Sheratan", theme: "Ram-Horn Ember Highland", mascot: "Ember Ram",
       playable: false, exclusiveReward: "Aries Solar-Horn Aura",
       stars: [[0.20,0.48],[0.44,0.36],[0.68,0.40],[0.80,0.56]],
       edges: [[0,1],[1,2],[2,3]],
-      unlockReq: "Complete 4 Realms · Phase 3"
+      unlockReq: "Complete 4 Realms · Coming Soon"
     },
     {
-      id: "gemini", idx: 5, symbol: "♊", name: "Gemini", tier: "Realm VI · Phase 3", color: "#facc15",
+      id: "gemini", idx: 5, symbol: "♊", name: "Gemini", tier: "Realm VI · Coming Soon", color: "#facc15",
       patron: "Castor & Pollux", herald: "Alhena", theme: "Twin-Mirror Sky Towers", mascot: "Prism Owl",
       playable: false, exclusiveReward: "Gemini Twin-Star Mantle",
       stars: [[0.26,0.26],[0.34,0.52],[0.28,0.74],[0.68,0.26],[0.64,0.52],[0.70,0.74]],
       edges: [[0,1],[1,2],[3,4],[4,5],[0,3],[1,4]],
-      unlockReq: "Complete 5 Realms · Phase 3"
+      unlockReq: "Complete 5 Realms · Coming Soon"
     },
     {
-      id: "leo", idx: 6, symbol: "♌", name: "Leo", tier: "Realm VII · Phase 3", color: "#fbbf24",
+      id: "leo", idx: 6, symbol: "♌", name: "Leo", tier: "Realm VII · Coming Soon", color: "#fbbf24",
       patron: "Regulus", herald: "Denebola", theme: "Solar Lion Citadel", mascot: "Sunmane Lion",
       playable: false, exclusiveReward: "Leo Regulus Sovereign Crown",
       stars: [[0.24,0.34],[0.36,0.24],[0.46,0.38],[0.38,0.54],[0.64,0.56],[0.82,0.46]],
       edges: [[0,1],[1,2],[2,3],[3,0],[3,4],[4,5],[2,5]],
-      unlockReq: "Complete 6 Realms · Phase 3"
+      unlockReq: "Complete 6 Realms · Coming Soon"
     },
     {
-      id: "libra", idx: 7, symbol: "♎", name: "Libra", tier: "Realm VIII · Phase 4", color: "#f472b6",
+      id: "libra", idx: 7, symbol: "♎", name: "Libra", tier: "Realm VIII · Coming Soon", color: "#f472b6",
       patron: "Zubenel", herald: "Themis", theme: "Balanced Marble Sky-Scales", mascot: "Silver Crane",
       playable: false, exclusiveReward: "Libra Equinox Scales Aura",
       stars: [[0.50,0.24],[0.26,0.48],[0.74,0.48],[0.34,0.72],[0.66,0.72]],
       edges: [[0,1],[0,2],[1,2],[1,3],[2,4]],
-      unlockReq: "Complete 7 Realms · Phase 4"
+      unlockReq: "Complete 7 Realms · Coming Soon"
     },
     {
-      id: "sagittarius", idx: 8, symbol: "♐", name: "Sagittarius", tier: "Realm IX · Phase 4", color: "#c084fc",
+      id: "sagittarius", idx: 8, symbol: "♐", name: "Sagittarius", tier: "Realm IX · Coming Soon", color: "#c084fc",
       patron: "Kaus", herald: "Nunki", theme: "Starbow Canyon Observatory", mascot: "Astral Centaur",
       playable: false, exclusiveReward: "Sagittarius Starbow Wings",
       stars: [[0.22,0.54],[0.42,0.44],[0.56,0.28],[0.72,0.44],[0.54,0.68],[0.78,0.64]],
       edges: [[0,1],[1,2],[2,3],[3,1],[1,4],[4,5],[3,5]],
-      unlockReq: "Complete 8 Realms · Phase 4"
+      unlockReq: "Complete 8 Realms · Coming Soon"
     },
     {
-      id: "capricorn", idx: 9, symbol: "♑", name: "Capricorn", tier: "Realm X · Phase 4", color: "#a78bfa",
+      id: "capricorn", idx: 9, symbol: "♑", name: "Capricorn", tier: "Realm X · Coming Soon", color: "#a78bfa",
       patron: "Algedi", herald: "Nashira", theme: "Obsidian Sea-Goat Peaks", mascot: "Crystal Sea-Goat",
       playable: false, exclusiveReward: "Capricorn Obsidian Crown",
       stars: [[0.18,0.34],[0.42,0.44],[0.66,0.38],[0.82,0.32],[0.60,0.68],[0.34,0.64]],
       edges: [[0,1],[1,2],[2,3],[3,4],[4,5],[5,0]],
-      unlockReq: "Complete 9 Realms · Phase 4"
+      unlockReq: "Complete 9 Realms · Coming Soon"
     },
     {
-      id: "aquarius", idx: 10, symbol: "♒", name: "Aquarius", tier: "Realm XI · Phase 5", color: "#22d3ee",
+      id: "aquarius", idx: 10, symbol: "♒", name: "Aquarius", tier: "Realm XI · Coming Soon", color: "#22d3ee",
       patron: "Sadalmelik", herald: "Skat", theme: "Helix Nebula Sky-Aqueducts", mascot: "Mist Phoenix",
       playable: false, exclusiveReward: "Aquarius Helix Stream Aura",
       stars: [[0.20,0.34],[0.38,0.42],[0.54,0.32],[0.72,0.46],[0.58,0.68],[0.34,0.66]],
       edges: [[0,1],[1,2],[2,3],[1,5],[2,4],[4,5]],
-      unlockReq: "Complete 10 Realms · Phase 5"
+      unlockReq: "Complete 10 Realms · Coming Soon"
     },
     {
-      id: "scorpio", idx: 11, symbol: "♏", name: "Scorpio", tier: "Realm XII · Phase 5", color: "#f43f5e",
+      id: "scorpio", idx: 11, symbol: "♏", name: "Scorpio", tier: "Realm XII · Coming Soon", color: "#f43f5e",
       patron: "Antares", herald: "Shaula", theme: "Crimson Antares Rift", mascot: "Starfire Scorpion",
       playable: false, exclusiveReward: "Scorpio Antares Sovereign Crown",
       stars: [[0.20,0.28],[0.30,0.38],[0.42,0.46],[0.54,0.58],[0.64,0.70],[0.78,0.66],[0.82,0.52]],
       edges: [[0,1],[1,2],[2,3],[3,4],[4,5],[5,6]],
-      unlockReq: "Complete 11 Realms · Phase 5"
+      unlockReq: "Complete 11 Realms · Coming Soon"
     },
     {
-      id: "ophiuchus", idx: 12, symbol: "⛎", name: "Ophiuchus", tier: "13th · Godly Throne", color: "#fde047",
+      id: "ophiuchus", idx: 12, symbol: "⛎", name: "Ophiuchus", tier: "13th Sign · Hard Finale", color: "#fde047",
       patron: "Rasalhague", herald: "Sabik", theme: "The Celestial Zenith", mascot: "Serpent Sovereign",
       playable: false, isApex: true, exclusiveReward: "Ophiuchus Zenith God-Wings",
       stars: [[0.50,0.18],[0.32,0.38],[0.68,0.38],[0.26,0.62],[0.74,0.62],[0.50,0.76]],
@@ -2291,6 +2335,25 @@ window.SGZodiacMap = (function () {
     { id: "crystal_canopy", name: "Emerald Crystal Canopy", short: "Crystals", thumb: "assets/pano_crystal_canopy.webp", accent: "#34d399" },
     { id: "temple_ruins", name: "Virgo Temple Ruins", short: "Ruins", thumb: "assets/pano_temple_ruins.webp", accent: "#fbbf24" }
   ];
+
+
+  // Per-sign progressive difficulty curve (Rory's design):
+  // EVERY zodiac sign starts easy at Planet I and ramps planet-by-planet to Planet V.
+  // Difficulty does NOT escalate sign-to-sign; only Ophiuchus is the hard finale.
+  const SIGN_DIFFICULTY_CURVE = [
+    { planetIdx: 1, badge: "✨ Easy",      timeSec: 420, subtlety: 0.08, sneakyCount: 0, freeHints: 3 },
+    { planetIdx: 2, badge: "🌙 Medium",    timeSec: 390, subtlety: 0.28, sneakyCount: 1, freeHints: 3 },
+    { planetIdx: 3, badge: "🔮 Hard",      timeSec: 360, subtlety: 0.48, sneakyCount: 1, freeHints: 2 },
+    { planetIdx: 4, badge: "⚡ Very Hard", timeSec: 330, subtlety: 0.65, sneakyCount: 1, freeHints: 2 },
+    { planetIdx: 5, badge: "👑 Master",    timeSec: 300, subtlety: 0.78, sneakyCount: 1, freeHints: 2 },
+  ];
+  function getPlanetDifficulty(signId, planetIdx) {
+    if (signId === "ophiuchus") {
+      return { planetIdx, badge: "👑 Celestial Finale", timeSec: 270, subtlety: 0.85, sneakyCount: 2, freeHints: 1, isFinale: true };
+    }
+    const idx = Math.max(0, Math.min(SIGN_DIFFICULTY_CURVE.length - 1, (planetIdx || 1) - 1));
+    return Object.assign({ isFinale: false }, SIGN_DIFFICULTY_CURVE[idx]);
+  }
 
   // Virgo Worlds: Breeze (Comeback) + 5 Planets (120 main levels + 5 Breeze = 125 playable levels!)
   const VIRGO_WORLDS = [
@@ -2437,6 +2500,8 @@ window.SGZodiacMap = (function () {
     REALMS,
     VIRGO_SCENES,
     VIRGO_WORLDS,
+    SIGN_DIFFICULTY_CURVE,
+    getPlanetDifficulty,
     LV1_EXACT_KEYS,
     getLevelsForWorld,
     getLevelById,
@@ -2919,161 +2984,191 @@ window.SGSystems = (function () {
   }
 
   // ===== 6. LIVE CELESTIAL AVATAR CANVAS RENDERER =====
-  function renderAvatar(canvas, avOverride) {
+  // ===== 6. PAINTED ANIME-FANTASY CELESTIAL AVATAR RENDERER =====
+  const _avImgCache = {};
+  const _avWaiters = new Set();
+  function getAvImg(src) {
+    if (!src) return null;
+    if (_avImgCache[src]) return _avImgCache[src];
+    const im = new Image();
+    im._ready = false;
+    im.onload = () => {
+      im._ready = true;
+      _avWaiters.forEach((cv) => { if (cv && cv.isConnected) renderAvatar(cv); });
+    };
+    im.src = src;
+    _avImgCache[src] = im;
+    return im;
+  }
+
+  const BACKDROP_PANOS = [
+    "assets/pano_lotus_lake.webp",
+    "assets/pano_forest.webp",
+    "assets/pano_waterfall_grotto.webp",
+    "assets/pano_crystal_canopy.webp",
+    "assets/pano_temple_ruins.webp",
+  ];
+  const SIGN_HUE = {
+    virgo: 0, taurus: 58, cancer: 148, pisces: 170, aries: -32, gemini: 32,
+    leo: -14, libra: 292, sagittarius: 245, capricorn: 222, aquarius: 162, scorpio: 320, ophiuchus: 12
+  };
+  function hexToRgb(hex) {
+    const h = (hex || "#f1caa8").replace("#", "");
+    const n = parseInt(h.length === 3 ? h.split("").map((c) => c + c).join("") : h, 16);
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  }
+  function getCosmeticPreview(item) {
+    if (!item) return { img: "assets/cos_wings_0.webp", hue: 0, mode: "screen" };
+    const t = Math.max(0, Math.min(3, (item.tierIdx || 0) % 4));
+    const hue = SIGN_HUE[item.signId] || 0;
+    if (item.cat === "wings") return { img: "assets/cos_wings_" + t + ".webp", hue, mode: "screen" };
+    if (item.cat === "crowns") return { img: "assets/cos_crowns_" + t + ".webp", hue, mode: "screen" };
+    if (item.cat === "auras")  return { img: "assets/cos_auras_" + t + ".webp", hue, mode: "screen" };
+    if (item.cat === "backdrops") return { img: BACKDROP_PANOS[(item.tierIdx || 0) % BACKDROP_PANOS.length], hue, mode: "cover" };
+    return { img: "assets/av_" + (state.avatar.race || "human") + ".webp", hue, mode: "outfit" };
+  }
+
+  // Tint painted portrait skin smoothly through av_<race>_skin.webp mask so all 10 free skin tones + Starborn hues work!
+  const _skinWork = document.createElement("canvas");
+  const _tintWork = document.createElement("canvas");
+  function drawTintedPortrait(ctx, baseImg, maskImg, dx, dy, dw, dh, skinHex, outfitColor, isStarborn) {
+    const tw = Math.max(120, Math.round(dw)), th = Math.max(120, Math.round(dh));
+    _skinWork.width = tw; _skinWork.height = th;
+    const sc = _skinWork.getContext("2d");
+    sc.clearRect(0, 0, tw, th);
+    sc.drawImage(baseImg, 0, 0, tw, th);
+
+    // Subtle outfit zodiac accent wash on lower torso (below y=62%)
+    if (outfitColor) {
+      sc.save();
+      sc.globalCompositeOperation = "source-atop";
+      const og = sc.createLinearGradient(0, th * 0.60, 0, th);
+      og.addColorStop(0, "rgba(0,0,0,0)");
+      og.addColorStop(0.28, outfitColor + "44");
+      og.addColorStop(1, outfitColor + "72");
+      sc.fillStyle = og;
+      sc.fillRect(0, th * 0.58, tw, th * 0.42);
+      sc.restore();
+    }
+
+    // Apply skin tone through painted skin mask (preserves painted shading, highlights, eyes & hair!)
+    if (maskImg && maskImg._ready && skinHex) {
+      _tintWork.width = tw; _tintWork.height = th;
+      const tc = _tintWork.getContext("2d");
+      tc.clearRect(0, 0, tw, th);
+      tc.drawImage(baseImg, 0, 0, tw, th);
+      // Tint ONLY painted skin (face/neck/ears) using color + soft multiply, intersected with a soft center-face mask so hair stays crisp!
+      const [r, g, b] = hexToRgb(skinHex);
+      const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+      tc.globalCompositeOperation = "color";
+      tc.fillStyle = skinHex;
+      tc.globalAlpha = isStarborn ? 0.62 : 0.58;
+      tc.fillRect(0, 0, tw, th);
+      if (lum < 0.56 && !isStarborn) {
+        tc.globalCompositeOperation = "multiply";
+        tc.fillStyle = skinHex;
+        tc.globalAlpha = Math.min(0.46, (0.62 - lum) * 1.05);
+        tc.fillRect(0, 0, tw, th);
+      }
+      // Clip strictly to painted skin mask AND soft center-face oval (excludes outer hair)
+      tc.globalCompositeOperation = "destination-in";
+      tc.globalAlpha = 1;
+      tc.drawImage(maskImg, 0, 0, tw, th);
+      const fgrad = tc.createRadialGradient(tw * 0.50, th * 0.42, tw * 0.08, tw * 0.50, th * 0.44, tw * 0.27);
+      fgrad.addColorStop(0, "rgba(255,255,255,1)");
+      fgrad.addColorStop(0.72, "rgba(255,255,255,0.92)");
+      fgrad.addColorStop(1, "rgba(255,255,255,0)");
+      tc.fillStyle = fgrad;
+      tc.fillRect(0, 0, tw, th);
+      // Composite back onto portrait
+      sc.drawImage(_tintWork, 0, 0);
+    }
+    ctx.drawImage(_skinWork, dx, dy, dw, dh);
+  }
+
+  function drawOverlayScreen(ctx, img, dx, dy, dw, dh, hueDeg, alpha) {
+    if (!img || !img._ready) return;
+    ctx.save();
+    ctx.globalCompositeOperation = "screen";
+    ctx.globalAlpha = alpha == null ? 0.96 : alpha;
+    if (hueDeg && Math.abs(hueDeg) > 4) {
+      try { ctx.filter = "hue-rotate(" + Math.round(hueDeg) + "deg) saturate(1.12)"; } catch (_) {}
+    }
+    ctx.drawImage(img, dx, dy, dw, dh);
+    ctx.restore();
+  }
+
+  function renderAvatar(canvas) {
     if (!canvas) return;
+    _avWaiters.add(canvas);
     const ctx = canvas.getContext("2d");
     const W = canvas.width, H = canvas.height;
-    const av = avOverride || state.avatar;
-    const bd = ALL_COSMETIC_BY_ID[av.backdrops] || COSMETICS.backdrops[0];
-    const wg = ALL_COSMETIC_BY_ID[av.wings]     || COSMETICS.wings[0];
-    const cr = ALL_COSMETIC_BY_ID[av.crowns]    || COSMETICS.crowns[0];
-    const of = ALL_COSMETIC_BY_ID[av.outfits]   || COSMETICS.outfits[0];
-    const au = ALL_COSMETIC_BY_ID[av.auras]     || COSMETICS.auras[0];
+    const av = state.avatar;
+    const bd = ALL_COSMETIC_BY_ID[av.backdrops] || COSMETICS.backdrop[0];
+    const au = ALL_COSMETIC_BY_ID[av.auras] || COSMETICS.aura[0];
+    const wg = ALL_COSMETIC_BY_ID[av.wings] || COSMETICS.wings[0];
+    const of = ALL_COSMETIC_BY_ID[av.outfits] || COSMETICS.outfit[0];
+    const cr = ALL_COSMETIC_BY_ID[av.crowns] || COSMETICS.crown[0];
     const skin = SKIN_TONES.find((s) => s.id === av.skin) || SKIN_TONES[1];
-    const isStarborn = av.race === "starborn";
-    const isDawnkin = av.race === "dawnkin";
+    const race = (av.race === "dawnkin" || av.race === "starborn") ? av.race : "human";
+    const isStarborn = race === "starborn";
     const skinHex = isStarborn ? (skin.starbornOnly ? skin.hex : "#8b6ce8") : skin.hex;
-    const skinShd = isStarborn ? (skin.starbornOnly ? skin.shadow : "#5536a8") : skin.shadow;
+
+    const baseImg = getAvImg("assets/av_" + race + ".webp");
+    const maskImg = getAvImg("assets/av_" + race + "_skin.webp");
+    const bgImg   = getAvImg(BACKDROP_PANOS[(bd.tierIdx || 0) % BACKDROP_PANOS.length]);
+    const auraImg = getAvImg("assets/cos_auras_" + ((au.tierIdx || 0) % 4) + ".webp");
+    const wingImg = getAvImg("assets/cos_wings_" + ((wg.tierIdx || 0) % 4) + ".webp");
+    const crwnImg = getAvImg("assets/cos_crowns_" + ((cr.tierIdx || 0) % 4) + ".webp");
 
     ctx.clearRect(0, 0, W, H);
-    // 1. Backdrop gradient + stars
-    const bg = ctx.createRadialGradient(W*0.5, H*0.42, W*0.06, W*0.5, H*0.5, W*0.72);
-    bg.addColorStop(0, bd.color + "55");
-    bg.addColorStop(0.55, "#111b3a");
-    bg.addColorStop(1, "#060916");
-    ctx.fillStyle = bg;
+
+    // 1. Painted Celestial Scene Backdrop + soft zodiac wash
+    if (bgImg && bgImg._ready) {
+      const sx = ((bd.tierIdx || 0) * 610 + 180) % Math.max(1, bgImg.width - 700);
+      ctx.drawImage(bgImg, sx, 40, 700, Math.min(bgImg.height - 40, 860), 0, 0, W, H);
+      ctx.fillStyle = "rgba(6, 10, 26, 0.34)";
+      ctx.fillRect(0, 0, W, H);
+    } else {
+      const bg = ctx.createRadialGradient(W*0.5, H*0.42, W*0.06, W*0.5, H*0.5, W*0.72);
+      bg.addColorStop(0, bd.color + "55");
+      bg.addColorStop(0.55, "#111b3a");
+      bg.addColorStop(1, "#060916");
+      ctx.fillStyle = bg;
+      ctx.fillRect(0, 0, W, H);
+    }
+    const wash = ctx.createRadialGradient(W*0.5, H*0.42, W*0.05, W*0.5, H*0.48, W*0.65);
+    wash.addColorStop(0, bd.color + "38");
+    wash.addColorStop(1, "rgba(4,7,18,0.52)");
+    ctx.fillStyle = wash;
     ctx.fillRect(0, 0, W, H);
-    for (let i = 0; i < 28; i++) {
-      const sx = ((i * 73 + bd.tierIdx * 31) % 94 + 3) / 100 * W;
-      const sy = ((i * 47 + bd.tierIdx * 19) % 88 + 4) / 100 * H;
-      ctx.fillStyle = i % 3 === 0 ? bd.color : "rgba(255,255,255,0.75)";
-      ctx.beginPath(); ctx.arc(sx, sy, (i % 3 === 0 ? 1.8 : 1.1), 0, Math.PI*2); ctx.fill();
+
+    // 2. Painted Aura Halo (behind character)
+    drawOverlayScreen(ctx, auraImg, -W * 0.08, H * 0.02, W * 1.16, H * 0.88, SIGN_HUE[au.signId] || 0, 0.88);
+
+    // 3. Painted Wings (behind shoulders)
+    drawOverlayScreen(ctx, wingImg, -W * 0.14, H * 0.14, W * 1.28, H * 0.78, SIGN_HUE[wg.signId] || 0, 0.94);
+
+    // 4. Painted Anime-Fantasy Race Portrait with Live Skin-Mask Tinting
+    if (baseImg && baseImg._ready) {
+      const pw = W * 0.88;
+      const ph = pw * (baseImg.height / Math.max(1, baseImg.width));
+      const px = (W - pw) * 0.5;
+      const py = H - ph * 0.95;
+      drawTintedPortrait(ctx, baseImg, maskImg, px, py, pw, ph, skinHex, of.color, isStarborn);
     }
 
-    // 2. Aura halo ring
-    ctx.save();
-    const auraG = ctx.createRadialGradient(W*0.5, H*0.48, W*0.1, W*0.5, H*0.48, W*0.44);
-    auraG.addColorStop(0, au.color + "44");
-    auraG.addColorStop(0.7, au.color + "18");
-    auraG.addColorStop(1, "rgba(0,0,0,0)");
-    ctx.fillStyle = auraG;
-    ctx.beginPath(); ctx.arc(W*0.5, H*0.48, W*0.44, 0, Math.PI*2); ctx.fill();
-    if (au.tierIdx >= 2) {
-      ctx.strokeStyle = au.color + "88";
-      ctx.lineWidth = 1.5;
-      ctx.setLineDash([5, 5]);
-      ctx.beginPath(); ctx.arc(W*0.5, H*0.48, W*0.36, 0, Math.PI*2); ctx.stroke();
-      ctx.setLineDash([]);
-    }
-    ctx.restore();
+    // 5. Painted Crown / Halo (perched cleanly at hairline above brow!)
+    const cw = W * 0.54;
+    const ch = cw * 0.76;
+    drawOverlayScreen(ctx, crwnImg, (W - cw) * 0.5, H * 0.005, cw, ch, SIGN_HUE[cr.signId] || 0, 0.96);
 
-    // 3. Back Item / Wings
-    ctx.save();
-    const span = W * (0.28 + wg.tierIdx * 0.025);
-    const wy = H * 0.54;
-    ctx.fillStyle = wg.color + "cc";
-    ctx.strokeStyle = "#ffffffaa";
-    ctx.lineWidth = 1.2;
-    [-1, 1].forEach((dir) => {
-      ctx.beginPath();
-      ctx.moveTo(W*0.5, wy);
-      ctx.quadraticCurveTo(W*0.5 + dir*span*0.65, wy - H*0.22, W*0.5 + dir*span, wy - H*0.06);
-      ctx.quadraticCurveTo(W*0.5 + dir*span*0.8, wy + H*0.12, W*0.5 + dir*span*0.35, wy + H*0.16);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-    });
-    ctx.restore();
-
-    // 4. Outfit / Robes
-    ctx.save();
-    const og = ctx.createLinearGradient(W*0.5, H*0.55, W*0.5, H*0.98);
-    og.addColorStop(0, of.color);
-    og.addColorStop(1, "#0f172a");
-    ctx.fillStyle = og;
-    ctx.beginPath();
-    ctx.moveTo(W*0.34, H*0.58);
-    ctx.quadraticCurveTo(W*0.5, H*0.52, W*0.66, H*0.58);
-    ctx.lineTo(W*0.76, H*0.98);
-    ctx.lineTo(W*0.24, H*0.98);
-    ctx.closePath();
-    ctx.fill();
-    // Gold celestial trim
-    ctx.strokeStyle = "#fde047cc";
-    ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.moveTo(W*0.42, H*0.58); ctx.lineTo(W*0.5, H*0.76); ctx.lineTo(W*0.58, H*0.58); ctx.stroke();
-    ctx.restore();
-
-    // 5. Neck & Head + Race traits
-    ctx.fillStyle = skinShd;
-    ctx.fillRect(W*0.455, H*0.47, W*0.09, H*0.10);
-
-    // Hair back
-    ctx.fillStyle = isStarborn ? "#312e81" : "#1e1b4b";
-    ctx.beginPath(); ctx.ellipse(W*0.5, H*0.40, W*0.18, H*0.20, 0, 0, Math.PI*2); ctx.fill();
-
-    // Subtly pointed ears for Dawnkin
-    if (isDawnkin) {
-      ctx.fillStyle = skinHex;
-      ctx.beginPath(); ctx.moveTo(W*0.35, H*0.39); ctx.lineTo(W*0.28, H*0.36); ctx.lineTo(W*0.35, H*0.43); ctx.fill();
-      ctx.beginPath(); ctx.moveTo(W*0.65, H*0.39); ctx.lineTo(W*0.72, H*0.36); ctx.lineTo(W*0.65, H*0.43); ctx.fill();
-    }
-
-    // Face
-    ctx.fillStyle = skinHex;
-    ctx.beginPath(); ctx.ellipse(W*0.5, H*0.39, W*0.145, H*0.145, 0, 0, Math.PI*2); ctx.fill();
-
-    // Starborn skin sparkles or Dawnkin gold freckle sparkles
-    if (isStarborn) {
-      ctx.fillStyle = "#fde047";
-      [[0.44,0.35],[0.56,0.34],[0.50,0.44],[0.42,0.42],[0.58,0.42]].forEach(([fx,fy]) => {
-        ctx.beginPath(); ctx.arc(W*fx, H*fy, 1.5, 0, Math.PI*2); ctx.fill();
-      });
-    } else if (isDawnkin) {
-      ctx.fillStyle = "#fbbf24cc";
-      [[0.42,0.42],[0.44,0.43],[0.56,0.43],[0.58,0.42]].forEach(([fx,fy]) => {
-        ctx.beginPath(); ctx.arc(W*fx, H*fy, 1.2, 0, Math.PI*2); ctx.fill();
-      });
-    }
-
-    // Eyes
-    const eyeCol = isStarborn ? "#e0f2fe" : (isDawnkin ? "#f59e0b" : "#1e293b");
-    [0.445, 0.555].forEach((ex) => {
-      ctx.fillStyle = eyeCol;
-      ctx.beginPath(); ctx.arc(W*ex, H*0.39, W*0.022, 0, Math.PI*2); ctx.fill();
-      ctx.fillStyle = "#ffffff";
-      ctx.beginPath(); ctx.arc(W*ex - 1.5, H*0.385, W*0.008, 0, Math.PI*2); ctx.fill();
-    });
-    // Gentle smile
-    ctx.strokeStyle = skinShd;
-    ctx.lineWidth = 1.6;
-    ctx.beginPath(); ctx.arc(W*0.5, H*0.435, W*0.032, 0.15*Math.PI, 0.85*Math.PI); ctx.stroke();
-
-    // Hair bangs
-    ctx.fillStyle = isStarborn ? "#4338ca" : "#312e81";
-    ctx.beginPath(); ctx.arc(W*0.5, H*0.34, W*0.15, Math.PI, Math.PI*2); ctx.fill();
-
-    // 6. Crown / Halo
-    ctx.save();
-    ctx.strokeStyle = cr.color;
-    ctx.fillStyle = cr.color;
-    ctx.lineWidth = 2.2;
-    const cy = H * 0.23;
-    ctx.beginPath();
-    ctx.moveTo(W*0.36, cy + H*0.04);
-    ctx.lineTo(W*0.41, cy - H*0.03);
-    ctx.lineTo(W*0.46, cy + H*0.02);
-    ctx.lineTo(W*0.50, cy - H*0.06 - cr.tierIdx*1.5);
-    ctx.lineTo(W*0.54, cy + H*0.02);
-    ctx.lineTo(W*0.59, cy - H*0.03);
-    ctx.lineTo(W*0.64, cy + H*0.04);
-    ctx.closePath();
-    ctx.fill();
-    ctx.fillStyle = "#ffffff";
-    ctx.font = "bold " + Math.round(W*0.08) + "px system-ui";
-    ctx.textAlign = "center";
-    ctx.fillText(cr.signSymbol || "✦", W*0.5, cy - H*0.07);
-    ctx.restore();
+    // 6. Subtle vignette frame polish
+    const vig = ctx.createRadialGradient(W*0.5, H*0.48, W*0.36, W*0.5, H*0.5, W*0.72);
+    vig.addColorStop(0, "rgba(0,0,0,0)");
+    vig.addColorStop(1, "rgba(4,7,18,0.42)");
+    ctx.fillStyle = vig;
+    ctx.fillRect(0, 0, W, H);
   }
 
   load();
@@ -3087,7 +3182,7 @@ window.SGSystems = (function () {
     getVirgoStars, getWorldClears, isStarbornUnlocked,
     getAchievementsSummary, claimAchievement,
     evaluateWorld, tryUnlockWorld,
-    isCosmeticUnlocked, recordLevelResult, renderAvatar
+    isCosmeticUnlocked, recordLevelResult, renderAvatar, getCosmeticPreview
   };
 })();
 
@@ -3693,7 +3788,7 @@ window.SGAdsLegal = (function () {
         '<p class="sg-sub" style="color:#e2e8f0"><strong>Theme:</strong> ' + realm.theme + '</p>' +
         '<p class="sg-sub"><strong>Patron:</strong> ' + realm.patron + ' · <strong>Herald:</strong> ' + realm.herald + '</p>' +
         '<p class="sg-sub"><strong>Sign Exclusive Reward:</strong> <span style="color:#fbbf24">' + realm.exclusiveReward + '</span></p>' +
-        '<div class="sg-ad-preview-box">🔒 <strong>Unlock Requirement:</strong><br/>' + realm.unlockReq + '<br/><small>Every realm and cosmetic is unlockable through gameplay.</small></div>' +
+        '<div class="sg-ad-preview-box">🔒 <strong>Unlock Requirement:</strong><br/>' + realm.unlockReq + '<br/><small>' + (realm.isApex ? 'The 13th Sign — the hard celestial finale.' : 'Starts easy at Planet I and ramps planet-by-planet to Planet V.') + '</small></div>' +
         '<div class="sg-modal-actions"><button class="sg-btn sg-btn-primary" id="closeSignMod">Close</button></div>' +
       '</div>';
     document.body.appendChild(ov);
@@ -3807,15 +3902,16 @@ window.SGAdsLegal = (function () {
     const wc = SYS.getWorldClears(curW.id);
 
     el.main.innerHTML =
-      '<div class="sg-card">' +
-        '<div class="sg-sec-head"><h3>🌌 Zodiac Constellation Wheel</h3><span class="sg-sub">12 Signs + Ophiuchus</span></div>' +
+      '<div class="sg-card sg-wheel-card">' +
+        '<div class="sg-sec-head"><h3>🌌 Zodiac Wheel</h3><span class="sg-sub">Tap a Sign</span></div>' +
         '<div class="sg-wheel-wrap" id="zodiacWheel"><canvas class="sg-wheel-canvas" id="wheelCv" width="340" height="340"></canvas></div>' +
-        '<p class="sg-sub" style="text-align:center">Order: Virgo → Taurus → Cancer → Pisces → Aries → Gemini → Leo → Libra → Sagittarius → Capricorn → Aquarius → Scorpio · Center: Ophiuchus</p>' +
       '</div>' +
       '<div class="sg-card">' +
-        '<div class="sg-sec-head">' +
-          '<div><h3>♍ Virgo · Celestial Rainforest</h3><p class="sg-sub">5 Painted 360° Scenes · 125 Playable Levels</p></div>' +
-          '<button class="sg-btn sg-btn-primary" id="btnQuickPlay" style="padding:7px 11px;font-size:12px">▶ Play Lv 1</button>' +
+        '<div class="sg-virgo-banner">' +
+          '<div class="sg-virgo-banner-inner">' +
+            '<div><h3>♍ Virgo · Celestial Rainforest</h3><p class="sg-sub" style="color:#d6f5ee">Planet I Easy → Planet V Master</p></div>' +
+            '<button class="sg-btn sg-btn-primary" id="btnQuickPlay" style="padding:8px 13px;font-size:12px">▶ Play Lv 1</button>' +
+          '</div>' +
         '</div>' +
         '<div class="sg-world-tabs" id="worldTabs">' +
           worlds.map((w) => {
@@ -3861,10 +3957,62 @@ window.SGAdsLegal = (function () {
     const cv = el.main.querySelector("#wheelCv");
     const ctx = cv.getContext("2d");
     ctx.clearRect(0, 0, 340, 340);
-    ctx.strokeStyle = "rgba(94, 234, 212, 0.25)";
-    ctx.lineWidth = 1.5;
+    // Painted cosmic nebula disc backdrop
+    const neb = ctx.createRadialGradient(170, 160, 12, 170, 170, 166);
+    neb.addColorStop(0, "rgba(192, 132, 252, 0.28)");
+    neb.addColorStop(0.45, "rgba(30, 58, 138, 0.34)");
+    neb.addColorStop(0.78, "rgba(13, 25, 62, 0.55)");
+    neb.addColorStop(1, "rgba(5, 9, 23, 0)");
+    ctx.fillStyle = neb;
+    ctx.beginPath(); ctx.arc(170, 170, 166, 0, Math.PI * 2); ctx.fill();
+    // Subtle twinkling starfield
+    for (let s = 0; s < 72; s++) {
+      const a = (s * 2.39996) % (Math.PI * 2);
+      const rad = 18 + ((s * 37) % 140);
+      const sx = 170 + Math.cos(a) * rad, sy = 170 + Math.sin(a) * rad;
+      ctx.fillStyle = s % 5 === 0 ? "rgba(94,234,212,0.85)" : (s % 7 === 0 ? "rgba(251,191,36,0.85)" : "rgba(255,255,255,0.45)");
+      ctx.beginPath(); ctx.arc(sx, sy, s % 6 === 0 ? 1.5 : 0.9, 0, Math.PI * 2); ctx.fill();
+    }
+    // Glowing golden & teal astrolabe rings
+    ctx.strokeStyle = "rgba(251, 191, 36, 0.30)";
+    ctx.lineWidth = 1.2;
+    ctx.beginPath(); ctx.arc(170, 170, 154, 0, Math.PI * 2); ctx.stroke();
+    ctx.strokeStyle = "rgba(94, 234, 212, 0.38)";
+    ctx.lineWidth = 1.6;
     ctx.beginPath(); ctx.arc(170, 170, 132, 0, Math.PI * 2); ctx.stroke();
-    ctx.beginPath(); ctx.arc(170, 170, 66, 0, Math.PI * 2); ctx.stroke();
+    ctx.setLineDash([4, 5]);
+    ctx.strokeStyle = "rgba(192, 132, 252, 0.35)";
+    ctx.lineWidth = 1.1;
+    ctx.beginPath(); ctx.arc(170, 170, 96, 0, Math.PI * 2); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.strokeStyle = "rgba(251, 191, 36, 0.38)";
+    ctx.lineWidth = 1.4;
+    ctx.beginPath(); ctx.arc(170, 170, 56, 0, Math.PI * 2); ctx.stroke();
+    // Draw miniature glowing constellation line art in each sign's sector!
+    ZM.REALMS.forEach((r, idx) => {
+      if (r.isApex || !r.stars || !r.edges) return;
+      const ang = (-Math.PI / 2) + (idx / 12) * Math.PI * 2;
+      const cx = 170 + Math.cos(ang) * 92;
+      const cy = 170 + Math.sin(ang) * 92;
+      const sc = 24;
+      ctx.save();
+      ctx.strokeStyle = r.playable ? "rgba(94,234,212,0.88)" : (r.color + "66");
+      ctx.lineWidth = r.playable ? 1.5 : 1.0;
+      r.edges.forEach(([ea, eb]) => {
+        const sa = r.stars[ea], sb = r.stars[eb];
+        ctx.beginPath();
+        ctx.moveTo(cx + (sa[0] - 0.5) * sc, cy + (sa[1] - 0.5) * sc);
+        ctx.lineTo(cx + (sb[0] - 0.5) * sc, cy + (sb[1] - 0.5) * sc);
+        ctx.stroke();
+      });
+      r.stars.forEach(([sx, sy]) => {
+        ctx.fillStyle = r.playable ? "#ffffff" : (r.color + "cc");
+        ctx.beginPath();
+        ctx.arc(cx + (sx - 0.5) * sc, cy + (sy - 0.5) * sc, r.playable ? 1.8 : 1.2, 0, Math.PI * 2);
+        ctx.fill();
+      });
+      ctx.restore();
+    });
 
     ZM.REALMS.forEach((r, idx) => {
       const btn = document.createElement("button");
@@ -3886,7 +4034,7 @@ window.SGAdsLegal = (function () {
         '<span class="sg-sign-nm">' + (r.name.length > 7 ? (r.name.slice(0, 5) + ".") : r.name) + '</span>' +
         (!r.playable ? '<span class="sg-lock-mini">🔒</span>' : '');
       btn.onclick = () => {
-        if (r.playable) showToast("♍ Virgo Realm active below — 125 levels ready!");
+        if (r.playable) showToast("♍ Virgo Realm active below!");
         else openLockedSignModal(r);
       };
       wheel.appendChild(btn);
@@ -3964,7 +4112,7 @@ window.SGAdsLegal = (function () {
           '<canvas id="avBigCv" class="sg-av-canvas" width="248" height="300"></canvas>' +
           '<div style="flex:1;min-width:0">' +
             '<h3 style="margin:0 0 4px">Celestial Avatar</h3>' +
-            '<p class="sg-sub">520+ Zodiac Cosmetics · 10 Free Skin Tones</p>' +
+            '<p class="sg-sub">Celestial Wardrobe · Free Skin Tones</p>' +
             '<div class="sg-race-row">' +
               SYS.RACES.map((rc) => {
                 const locked = rc.id === "starborn" && !starbornOpen;
@@ -3995,8 +4143,13 @@ window.SGAdsLegal = (function () {
           filtered.slice(0, 48).map((it) => {
             const unl = SYS.isCosmeticUnlocked(it);
             const eq = st.avatar[it.cat] === it.id;
+            const pv = SYS.getCosmeticPreview(it);
+            const flt = Math.abs(pv.hue) > 4 ? ('filter:hue-rotate(' + pv.hue + 'deg) saturate(1.12);') : '';
+            const thumbHtml = pv.mode === "cover"
+              ? '<div class="sg-cos-thumb" style="background-image:url(' + pv.img + ');background-size:cover;background-position:center;' + flt + '"></div>'
+              : '<div class="sg-cos-thumb"><img src="' + pv.img + '" style="' + flt + (pv.mode === "screen" ? 'mix-blend-mode:screen;' : 'object-position:50% 85%;') + '"/></div>';
             return '<div class="sg-cos-card ' + (eq ? "equipped " : "") + (it.isSignExclusive ? "excl" : "") + '">' +
-              '<div class="sg-cos-swatch" style="background:' + it.color + '"></div>' +
+              thumbHtml +
               '<div class="sg-rarity" style="color:' + it.color + '">' + it.signSymbol + ' ' + it.rarity + (it.animated ? " · Animated" : "") + '</div>' +
               '<strong>' + it.name + '</strong>' +
               '<span class="sg-sub" style="font-size:10px">' + (unl ? (eq ? "Equipped" : "Ready") : it.unlockText) + '</span>' +
@@ -4006,7 +4159,7 @@ window.SGAdsLegal = (function () {
             '</div>';
           }).join("") +
         '</div>' +
-        (filtered.length > 48 ? '<p class="sg-sub" style="text-align:center;margin-top:6px">Showing 48 of ' + filtered.length + ' items in this filter (use filters above to browse all 520 cosmetics).</p>' : '') +
+        
       '</div>' +
       '<div class="sg-card">' +
         '<div class="sg-sec-head"><h3>🦊 Lumi Companion Skins</h3><span class="sg-sub">Cosmetic Only</span></div>' +
