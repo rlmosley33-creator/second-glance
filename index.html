@@ -2226,6 +2226,24 @@ window.SGPanoEngine = (function () {
     }
     return out;
   }
+
+  // Painted upward continuation (outpainted from the panorama's own top edge, 4 overlapping tiles,
+  // feather-blended, wrap-safe). Rows PAD_TOP..PAD_TOP+SKY_BLEND hold the soft join into the painting.
+  const SKY_BLEND = 36;
+  let skyImgPromise = null;
+  async function extendSkyPainted(src) {
+    if (!skyImgPromise) skyImgPromise = new Promise((resolve) => { const im = new Image(); im.onload = () => resolve(im); im.onerror = () => resolve(null); im.src = "assets/sky_painted.webp"; });
+    const img = await skyImgPromise;
+    if (!img || !img.width) return extendSky(src);
+    const W = src.width, H = src.height;
+    const out = document.createElement("canvas");
+    out.width = W; out.height = H + PAD_TOP;
+    const ox = out.getContext("2d");
+    ox.drawImage(src, 0, PAD_TOP);
+    ox.drawImage(img, 0, 0, img.width, img.height, 0, 0, W, PAD_TOP + SKY_BLEND);
+    out._painted = true;
+    return out;
+  }
   function extendSky(src) {
     const W = src.width, H = src.height;
     const sd = src.getContext("2d").getImageData(0, 0, W, H).data;
@@ -2745,13 +2763,14 @@ window.SGPanoEngine = (function () {
     finally { E._building = false; }
     // extend sky upward, identical in A and B
     const srcA = room.canvasA, srcB = room.canvasB;
-    const extA = extendSky(srcA);
-    // B gets the same sky: copy extended A, then paste B's painting below
+    const extA = await extendSkyPainted(srcA);
+    // B gets the same sky: copy extended A, then paste B's painting below the blend band
     const extB = document.createElement("canvas");
     extB.width = extA.width; extB.height = extA.height;
     const bx = extB.getContext("2d");
     bx.drawImage(extA, 0, 0);
-    bx.drawImage(srcB, 0, PAD_TOP);
+    const keep = extA._painted ? SKY_BLEND : 0;
+    bx.drawImage(srcB, 0, keep, srcB.width, srcB.height - keep, 0, PAD_TOP + keep, srcB.width, srcB.height - keep);
     room.canvasA = extA;
     room.canvasB = extB;
     const W = extA.width, H = extA.height;
@@ -3872,6 +3891,8 @@ window.SGIntro = (function () {
     const paneT = originY + pad, paneB = originY + vpH - pad;
     const cx = (minX + maxX) / 2;
     let lx = cx, ly = minY - lh / 2 - 10;
+    // low objects (e.g. stepping stones beside the fox): lift the label well clear above the outline
+    if (maxY > paneT + (paneB - paneT) * 0.62) { ly = minY - lh / 2 - 34; lx = cx + lw * 0.28; }
     const fitsAbove = ly - lh / 2 >= paneT + 46;
     if (!fitsAbove) {
       const below = maxY + lh / 2 + 10;
