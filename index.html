@@ -2229,7 +2229,7 @@ window.SGPanoEngine = (function () {
 
   // Painted upward continuation (outpainted from the panorama's own top edge, 4 overlapping tiles,
   // feather-blended, wrap-safe). Rows PAD_TOP..PAD_TOP+SKY_BLEND hold the soft join into the painting.
-  const SKY_BLEND = 36;
+  const SKY_BLEND = 80; // join band plus the lifted dark top edge of the original painting
   let skyImgPromise = null;
   async function extendSkyPainted(src) {
     if (!skyImgPromise) skyImgPromise = new Promise((resolve) => { const im = new Image(); im.onload = () => resolve(im); im.onerror = () => resolve(null); im.src = "assets/sky_painted.webp"; });
